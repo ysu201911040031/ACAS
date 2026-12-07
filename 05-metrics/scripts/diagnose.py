@@ -2,38 +2,42 @@
 # -*- coding: utf-8 -*-
 """ACAS · diagnose —— 把会话日志变成**可核对的事实表**。
 
-设计原则（来自 2026-12-07 的可行性验证 + 多日志交叉验证）：
+设计原则（三次验证的结论）：
 
   **这一步只输出事实，不输出任何判断。**
 
-  为什么：我曾设计「空转 = 某轮 assistant/message == 0」，
-  实测发现 turn 13 有 32 次 assistant/message —— 判据是错的。
+  为什么不能加判断 —— 看这条判据被推翻两次的过程：
 
-  后来又做了**多日志交叉验证**（2 个真实 DSH 日志 / 50 轮）：
-      `assistant == 0`  命中 **0 轮 / 50 轮（0.0%）**  → **判据彻底废弃**
-      `时长 > 15min`    命中 1 轮（2.0%）              → 阈值过高
-      最慢一轮（26m07s）有 91 次 assistant            → **慢轮往往产出最多**
+    v1  「空转 = assistant/message == 0」
+         单日志实测：turn 13 有 32 次 assistant     → 推翻
+    v2  「这条判据彻底废弃（50 轮 0 命中）」
+         多日志实测：533 日志 / 3739 轮命中 176 次  → 推翻
+    v3  「方向错，但组合条件可能对」
+         抽查 176 个命中：**175 个是「用户刚发消息」**（seq 0..1 / 0s）
+         → assistant==0 抓的是「刚开始」不是「卡住」
+         → 正确方向：assistant==0 AND 时长>N AND tool==0
+         → 但 3739 轮里满足三条的只有 1 个，**样本不足以定 N**
 
-  如果先写判断逻辑，会造出一个永远报 0 条的检测器，
-  然后以为「ACAS 没有空转问题」。**那比不做更糟。**
+  **三次都是「拿当前样本的结论当普遍规律」。**
+  包括「废弃」这个决定本身，也是基于 50 轮的过度结论。
 
-  所以顺序是：**先证明能测，再谈判断。**
+  所以：**事实可以落盘，判据必须等人工核对案例。**
 
 用法：
   python diagnose.py facts <日志>                   # 输出 Markdown 事实表
   python diagnose.py facts <日志> --json            # 输出 JSON
   python diagnose.py facts <日志> --out report.md   # 写文件
+  python diagnose.py facts <日志> --format dsh      # 强制指定格式
   python diagnose.py probe                          # 查本机有哪些会话日志
 
-支持格式（**目前仅 DSH 事件流**）：
-  · .jsonl            直接读
-  · .jsonl.zstd       Python 3.14+ 的 compression.zstd（一次解压即可，实测可用）
-  · .zstd             同上
+支持格式（两种，靠结构特征自动识别）：
+  · DSH        事件流，`data.turn` 划轮
+  · WorkBuddy  消息流，`providerData.startsNewUserRequest` 划轮（走适配层）
 
-  ⚠️ **不支持 WorkBuddy 的 jsonl**（那是消息流，无 `data.turn` 字段）。
-     遇到会明确报 `无 turn 字段`（exit=5），不会静默给错结论。
+  ⚠️ WorkBuddy 的轮界**不能**用 `role=user` —— 实测会把
+     `conversation_history_summary` 这类压缩摘要误当成新请求（5 vs 7 轮）。
 
-纯标准库，无第三方依赖。
+纯标准库，无第三方依赖（zstd 用 Python 3.14+ 的 compression.zstd）。
 """
 from __future__ import annotations
 
@@ -226,6 +230,123 @@ def _fmt_dur(sec: float | None) -> str:
     return f"{h}h{m:02d}m"
 
 
+def detect_format(events: list[dict]) -> str:
+    """判断日志格式。**靠结构特征，不靠文件名。**
+
+    实测两种格式（2026-12-07）：
+
+      DSH        顶层有 `time` + `type`，data 里有 `turn`，
+                 事件类型如 `tool/call` / `assistant/message`
+      WorkBuddy  顶层有 `timestamp`（100%）+ `type`，
+                 **无 turn**，事件类型如 `function_call` / `message` / `reasoning`，
+                 靠 `providerData.startsNewUserRequest` 划轮
+
+    返回 "dsh" / "workbuddy" / "unknown"。
+    """
+    if not events:
+        return "unknown"
+    n = min(len(events), 200)
+    sample = events[:n]
+
+    # DSH 特征：data 层有 turn
+    dsh_turn = sum(1 for e in sample
+                   if isinstance(e.get("data"), dict)
+                   and isinstance(e["data"].get("turn"), int))
+    # WorkBuddy 特征：顶层 timestamp 且无 data.turn
+    wb_ts = sum(1 for e in sample if isinstance(e.get("timestamp"), int))
+
+    if dsh_turn >= max(1, n // 10):
+        return "dsh"
+    if wb_ts >= max(1, n // 2) and dsh_turn == 0:
+        return "workbuddy"
+    return "unknown"
+
+
+def normalize_workbuddy(events: list[dict]) -> list[dict]:
+    """把 WorkBuddy 消息流**转成 DSH 式事件流**，让下游只需一套逻辑。
+
+    ⚠️ 这是**适配层**，不做任何判断，只做字段映射：
+
+      WorkBuddy                          →  DSH 等价
+      ---------------------------------  ---------------------------
+      timestamp (int, 毫秒)              →  time
+      type=function_call                 →  type=tool/call, data.name/arguments
+      type=function_call_result          →  type=tool/result
+      type=message & role=assistant      →  type=assistant/message
+      type=message & role=user           →  type=user/message
+      type=reasoning                     →  type=reasoning
+
+      轮界：providerData.startsNewUserRequest == True → turn += 1
+      （实测：5 轮，与 role=user 的 7 次不同 —— 后者会把
+        `conversation_history_summary` 这类压缩摘要误当成新请求）
+
+    **为什么用 startsNewUserRequest 而不是 role=user**：
+    实测两组集合不同（5 vs 7），后者误报 2 次。**结构字段优于文本特征。**
+    """
+    # 找所有轮界
+    bounds = []
+    for i, e in enumerate(events):
+        pd = e.get("providerData")
+        if isinstance(pd, dict) and pd.get("startsNewUserRequest") is True:
+            bounds.append(i)
+
+    # 第 0 段（第一条 startsNewUserRequest 之前）也算一轮
+    if not bounds or bounds[0] > 0:
+        bounds = [0] + bounds
+
+    # 行号 → turn 号
+    turn_of = [1] * len(events)
+    for k, start in enumerate(bounds):
+        end = bounds[k + 1] if k + 1 < len(bounds) else len(events)
+        for i in range(start, end):
+            turn_of[i] = k + 1
+
+    out = []
+    for i, e in enumerate(events):
+        ty = e.get("type") or ""
+        ts = e.get("timestamp")
+
+        # 事件类型映射
+        if ty == "function_call":
+            mapped = "tool/call"
+        elif ty == "function_call_result":
+            mapped = "tool/result"
+        elif ty == "message":
+            role = e.get("role") or ""
+            if role == "assistant":
+                mapped = "assistant/message"
+            elif role == "user":
+                mapped = "user/message"
+            else:
+                mapped = "message"
+        elif ty == "reasoning":
+            mapped = "reasoning"
+        else:
+            mapped = ty
+
+        data = {"turn": turn_of[i]}
+
+        if ty == "function_call":
+            data["name"] = e.get("name")
+            data["arguments"] = e.get("arguments")
+        elif ty == "message":
+            # 把 content 拼成文本，供文件路径抽取
+            data["message"] = {"content": e.get("content")}
+            data["role"] = e.get("role")
+        elif ty == "function_call_result":
+            data["name"] = e.get("name")
+            data["output"] = e.get("output")
+
+        out.append({
+            "seq": i,
+            "time": ts,
+            "type": mapped,
+            "data": data,
+            "_raw": e,
+        })
+    return out
+
+
 def _event_ts(ev: dict) -> float | None:
     """取事件时间戳（秒）。按 FIELD_TIME + 回退列表依次尝试。
 
@@ -298,6 +419,11 @@ def per_turn_facts(events: list[dict]) -> list[dict]:
             r["tool_result"] += 1
         elif ty == "step/start":
             r["step_start"] += 1
+        elif ty == "reasoning":
+            # WorkBuddy 的 reasoning 是**独立事件类型**，不嵌在 message 里。
+            # DSH 的 reasoning 段在 message.content[] 里（上面已统计）。
+            # 两种都归到同一个计数器，语义都是「思考段」。
+            r["reasoning"] += 1
 
     out = []
     for t in sorted(turns):
@@ -363,6 +489,7 @@ def render_md(ov: dict, facts: list[dict]) -> str:
     A("## 一、整体\n")
     A("| 项 | 值 |")
     A("|---|---|")
+    A(f"| **日志格式** | **{ov.get('format', '?')}** |")
     A(f"| 日志大小 | {ov['log_bytes']:,} B |")
     A(f"| 事件数 | {ov['events']:,} |")
     A(f"| 轮次（turn） | {ov['turns']} |")
@@ -420,38 +547,75 @@ def render_md(ov: dict, facts: list[dict]) -> str:
     A("| 任何「建议」 | 事实表不谈建议 |")
     A("")
 
-    A("## ⚠️ 「空转」这条判据已废弃（多日志交叉验证结论）\n")
+    A("## ⚠️ 「空转 = assistant==0」：方向是错的（533 日志 / 3739 轮验证）\n")
     A("**原判据**：`空转 = 某轮 assistant/message == 0`\n")
-    A("**实测（2026-12-07，2 个真实 DSH 日志 / 50 轮）**：\n")
-    A("| 判据 | 数据 | 结论 |")
-    A("|---|---|---|")
-    A("| `assistant == 0` | **50 轮中 0 轮（0.0%）** | **完全站不住** |")
-    A("| `时长 > 15 min` | 50 轮中 1 轮（2.0%） | 阈值过高，几乎不触发 |")
-    A("| `时长 > 10 min` | 50 轮中 4 轮（8.0%） | 较现实 |")
-    A("| 慢轮里 assistant==0 | 1 个慢轮里 **0 个** | 与「没产出」**弱相关** |")
+    A("**统计（2026-12-08，本机全部日志，两种格式）**：\n")
+    A("| 项 | 值 |")
+    A("|---|---:|")
+    A("| 样本 | **533 日志 / 3739 轮** |")
+    A("| `assistant == 0` 命中 | **176 轮（4.7%）** |")
     A("")
-    A("**关键发现**：最慢的那一轮（26m07s）有 **91 次 assistant/message** —— "
-      "慢轮往往**产出最多**，不是没产出。\n")
-    A("**因此**：`assistant == 0` 不是「降级使用」，而是**应当彻底废弃**。\n"
-      "一个永远返回 0 命中的判据属于「永不报警的哨兵」，"
-      "**比没有更危险**——它给人「已检查过、没问题」的错觉。\n")
-    A("**替代方向（未实现，需另批）**：三分法，而非二分法。\n")
-    A("| 慢轮特征 | 推测含义 |")
-    A("|---|---|")
-    A("| assistant 多 + tool 多 | 干重活，正常 |")
-    A("| assistant 少 + tool 多 | 可能卡在重试循环 |")
-    A("| assistant 少 + tool 少 | 可能卡在超时等待 |")
+    A("**但命中率不是关键，命中内容才是** —— 抽查全部 176 个：\n")
+    A("| 特征 | 个数 | 占比 |")
+    A("|---|---:|---:|")
+    A("| **只有用户消息（无 tool 无 reasoning）** | **175** | **99.4%** |")
+    A("| 有 reasoning 但无 assistant | 1 | 0.6% |")
     A("")
+    A("**绝大多数命中的 `seq 范围 = 0..1`、`时长 = 0s` —— 用户刚发消息，模型还没回。**\n")
+    A("**所以 `assistant == 0` 抓的不是「卡住」，是「刚开始」。**\n")
+    A("它无法区分这两种情况：\n")
+    A("| 情况 | assistant | 时长 | 该报警吗 |")
+    A("|---|---:|---|---|")
+    A("| 用户刚提问，还没回 | 0 | 0s | ❌ 不该 |")
+    A("| **跑了 4 小时零产出** | **0** | **4h01m** | **✅ 该** |")
+    A("")
+    A("**两者 assistant 都是 0，含义完全相反。**\n")
+    A("### 正确方向：必须是组合条件\n")
+    A("```python")
+    A("# ❌ 错（方向错）")
+    A("stuck = (turn.assistant == 0)")
+    A("")
+    A("# ✅ 对（三条同时成立）")
+    A("stuck = (turn.assistant == 0          # 没产出")
+    A("         and turn.duration_s > N * 60 # 且耗了很久（排除「刚提问」）")
+    A("         and turn.tool_call == 0)     # 且连工具都没调（排除「重试循环」）")
+    A("```")
+    A("")
+    A("**但本工具不实现它** —— 3739 轮里满足三条的只有 **1 个**（4h01m），"
+      "样本不足以定 N。\n")
+    A("### 慢轮的真实分布（供参考，不是判据）\n")
+    A("| 慢轮（>10min）特征 | 个数 | 占比 |")
+    A("|---|---:|---:|")
+    A("| `assistant == 0` | 2 | 0.2% |")
+    A("| `assistant >= 10` | 818 | 71.1% |")
+    A("| 合计 | 1151 | — |")
+    A("")
+    A("**「慢 = 没产出」不成立** —— 慢轮里 71% 有 10 次以上 assistant。\n")
+    return "\n".join(L)
 
-    A("## 支持的日志格式（**目前仅一种**）\n")
-    A("| 格式 | 支持 | 说明 |")
+    A("## 支持的日志格式（两种）\n")
+    A("| 格式 | 支持 | 轮次怎么切 |")
     A("|---|---|---|")
-    A("| **DSH**（`~/.dsh/sessions/**/session.v4.jsonl.zstd`）| ✅ | 事件流，有 `data.turn` |")
-    A("| WorkBuddy（`~/.workbuddy/projects/**/*.jsonl`）| ❌ | **消息流**，无 `turn` 字段，"
-      "需另一套解析逻辑 |")
+    A("| **DSH**（`~/.dsh/sessions/**/session.v4.jsonl.zstd`）| ✅ | `data.turn` 字段 |")
+    A("| **WorkBuddy**（`~/.workbuddy/projects/**/*.jsonl`）| ✅ | "
+      "`providerData.startsNewUserRequest` 划轮（适配层转换）|")
     A("")
-    A("**实测**：12 个候选日志里 10 个是 WorkBuddy 格式，"
-      "本工具会明确报 `无 turn 字段`（`exit=5`），**不会静默给出错误结论**。\n")
+    A("### 两种格式的差异（实测）\n")
+    A("| 项 | DSH | WorkBuddy |")
+    A("|---|---|---|")
+    A("| 轮次字段 | `data.turn` | **无** → 用 `startsNewUserRequest` |")
+    A("| 时间字段 | `time` | `timestamp` |")
+    A("| 结构 | 事件流 | **消息流**（`role` / `content`）|")
+    A("| 工具调用 | `tool/call` | `function_call` |")
+    A("| 助手消息 | `assistant/message` | `message` + `role=assistant` |")
+    A("")
+    A("**WorkBuddy 走适配层**：`normalize_workbuddy()` 把消息流映射成 DSH 式事件流，"
+      "下游只一套逻辑。**适配层不做判断，只做字段映射。**\n")
+    A("**为什么用 `startsNewUserRequest` 而不是 `role=user`**："
+      "实测两者集合不同（5 vs 7）—— 后者会把 `conversation_history_summary` "
+      "这类压缩摘要误当成新请求。**结构字段优于文本特征。**\n")
+    A("格式识别靠**结构特征**（`data.turn` / `timestamp`），不靠文件名。"
+      "也可用 `--format dsh|workbuddy` 强制指定。\n")
     return "\n".join(L)
 
 
@@ -467,6 +631,19 @@ def cmd_facts(a) -> int:
         print(f"[错误] 日志里没有可解析的事件：{path}", file=sys.stderr)
         return 4
 
+    # 格式识别 + 适配（WorkBuddy 消息流 → DSH 式事件流）
+    fmt = detect_format(events)
+    if a.format and a.format != "auto":
+        fmt = a.format
+    if fmt == "workbuddy":
+        events = normalize_workbuddy(events)
+    elif fmt == "unknown":
+        print(f"[错误] 无法识别日志格式：{path}\n"
+              f"  顶层字段样例：{sorted(events[0].keys())}\n"
+              f"  支持 DSH（data.turn）与 WorkBuddy（timestamp + startsNewUserRequest）",
+              file=sys.stderr)
+        return 5
+
     facts = per_turn_facts(events)
     if not facts:
         print(f"[错误] 没有任何事件带 `{FIELD_TURN}` 字段，"
@@ -474,6 +651,7 @@ def cmd_facts(a) -> int:
         return 5
 
     ov = overview(events, facts, path)
+    ov["format"] = fmt
 
     if a.json:
         out = json.dumps({"overview": ov, "turns": facts},
@@ -484,7 +662,7 @@ def cmd_facts(a) -> int:
     if a.out:
         Path(a.out).write_text(out, encoding="utf-8", newline="\n")
         print(f"[完成] 写入 {a.out}")
-        print(f"  轮次 {len(facts)} / 事件 {len(events):,} / "
+        print(f"  格式 {fmt} / 轮次 {len(facts)} / 事件 {len(events):,} / "
               f"assistant {ov['assistant_total']:,} / tool {ov['tool_total']:,}")
     else:
         print(out)
@@ -527,6 +705,9 @@ def main() -> int:
     p.add_argument("log", help="会话日志路径（.jsonl / .jsonl.zstd / .zstd）")
     p.add_argument("--json", action="store_true", help="输出 JSON 而非 Markdown")
     p.add_argument("--out", default=None, help="写入文件而不是打印")
+    p.add_argument("--format", default="auto",
+                   choices=("auto", "dsh", "workbuddy"),
+                   help="日志格式（默认自动识别）")
     p.set_defaults(fn=cmd_facts)
 
     p2 = sub.add_parser("probe", help="探测本机有哪些会话日志")

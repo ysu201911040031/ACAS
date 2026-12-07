@@ -157,5 +157,54 @@ else:
 
 print()
 print("=" * 84)
+print("⑥ WorkBuddy 格式支持（2026-12-08 新增）")
+print("=" * 84)
+WB = Path(r"C:\Users\user\.workbuddy\projects"
+          r"\C-Users-user-WorkBuddy-spaces-2026_12_07_15-46-33"
+          r"\11111111-1111-1111-1111-111111111111.jsonl")
+if not WB.exists():
+    print(f"  [跳过] WorkBuddy 日志不在：{WB}")
+else:
+    r = run("facts", str(WB), "--json")
+    chk("WB facts → exit=0", 0, r.returncode)
+    if r.returncode == 0:
+        d = json.loads(r.stdout)
+        ov = d["overview"]
+        chk("格式识别为 workbuddy", "workbuddy", ov.get("format"))
+        chk("WB 轮次数 = 5", 5, len(d["turns"]))
+        chk("WB 事件数 = 674", 674, ov["events"])
+        chk("WB tool 总数 = 230", 230, ov["tool_total"])
+        # 轮界不能用 role=user（那样会是 7 轮）
+        chk("轮界不是 role=user（不是 7）", True, len(d["turns"]) != 7)
+
+    # 强制指定格式
+    r = run("facts", str(WB), "--format", "workbuddy")
+    chk("--format workbuddy → exit=0", 0, r.returncode)
+
+    # 格式识别不能靠文件名：把 DSH 日志强制当 workbuddy 应该出错或轮数异常
+    if REAL.exists():
+        r = run("facts", str(REAL), "--json")
+        rec_ok = r.returncode == 0
+        chk("DSH 日志识别为 dsh", True,
+            rec_ok and json.loads(r.stdout)["overview"].get("format") == "dsh")
+
+print()
+print("=" * 84)
+print("⑦ 无法识别的格式要报错（不能静默给错结论）")
+print("=" * 84)
+if REAL.exists():
+    tmp2 = Path(tempfile.mkdtemp(prefix="diag_bad_"))
+    bad = tmp2 / "bad.jsonl"
+    # 既没有 data.turn，也没有 timestamp 的连续结构
+    bad.write_text(
+        '{"foo":1,"bar":"x"}\n{"foo":2,"bar":"y"}\n{"foo":3,"bar":"z"}\n',
+        encoding="utf-8")
+    r = run("facts", str(bad))
+    chk("未知格式 → exit=5", 5, r.returncode)
+    chk("提示「无法识别」", True,
+        "无法识别" in r.stderr or "格式" in r.stderr)
+
+print()
+print("=" * 84)
 print(f"  {ok}/{total} 通过")
 print("=" * 84)
