@@ -1,0 +1,136 @@
+# -*- coding: utf-8 -*-
+"""diagnose.py 的验收测试。
+
+原则：**每条断言都必须能真跑、能真到预期值。**
+不写「应该可以」。
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+R = Path(r"H:\agent\ACAS")
+S = R / "05-metrics" / "scripts" / "diagnose.py"
+REAL = Path(r"C:\Users\user\.dsh\sessions") / "--H-workSpace-QT-XXXX--" \
+       / "session-00000000-0000-0000-0000-000000000000" / "session.v4.jsonl.zstd"
+
+ok = total = 0
+
+
+def chk(tag, want, got):
+    global ok, total
+    total += 1
+    good = want == got
+    ok += good
+    print(f"  {'OK' if good else 'NO'}  {tag:56} 期望{want} 实际{got}")
+
+
+def run(*a):
+    return subprocess.run([sys.executable, str(S), *a],
+                          capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+
+
+print("=" * 84)
+print("① 语法与帮助")
+print("=" * 84)
+r = run("--help")
+chk("--help → exit=0", 0, r.returncode)
+chk("有 facts 子命令", True, "facts" in r.stdout)
+chk("有 probe 子命令", True, "probe" in r.stdout)
+
+print()
+print("=" * 84)
+print("② probe（只读探测）")
+print("=" * 84)
+r = run("probe")
+chk("probe → exit=0", 0, r.returncode)
+chk("列出了日志路径", True, ".zstd" in r.stdout or ".jsonl" in r.stdout)
+
+print()
+print("=" * 84)
+print("③ 真实日志：核心事实必须对上")
+print("=" * 84)
+if not REAL.exists():
+    print(f"  [跳过] 真实日志不在：{REAL}")
+else:
+    tmp = Path(tempfile.mkdtemp(prefix="diag_"))
+    out_md = tmp / "facts.md"
+    out_js = tmp / "facts.json"
+    r = run("facts", str(REAL), "--out", str(out_md))
+    chk("facts → exit=0", 0, r.returncode)
+    chk("生成 md", True, out_md.exists())
+
+    r = run("facts", str(REAL), "--json")
+    chk("--json → exit=0", 0, r.returncode)
+    d = json.loads(r.stdout)
+    ov = d["overview"]
+    turns = d["turns"]
+
+    # 这些数字是 2026-12-07 18:13 实测值，可直接复核
+    chk("轮次数 = 13", 13, len(turns))
+    chk("事件数 = 2710", 2710, ov["events"])
+    chk("assistant 总数 = 299", 299, ov["assistant_total"])
+    chk("tool/call 总数 = 286", 286, ov["tool_total"])
+
+    # 时间戳必须真的解析出来（不是全落到一个时刻）
+    chk("时间范围不是 0s", True, ov["duration_h"] != "0s")
+    chk("时间范围含 h（9h19m）", True, "h" in ov["duration_h"])
+
+    # turn 13 的 35 分钟是本次最重要的对照点
+    t13 = next((t for t in turns if t["turn"] == 13), None)
+    chk("turn 13 存在", True, t13 is not None)
+    if t13:
+        chk("turn 13 assistant = 32（**不是 0**）", 32, t13["assistant"])
+        chk("turn 13 tool/call = 31", 31, t13["tool_call"])
+        chk("turn 13 时长 > 30 分钟", True, (t13["duration_s"] or 0) > 1800)
+
+    print()
+    print("  ⚠ 关键对照：如果当初按「assistant==0 = 空转」实现，")
+    print("     turn 13 会被判为「有产出」而漏掉它 35 分钟的耗时。")
+
+    print()
+    print("=" * 84)
+    print("④ 只出事实，不出现判断词")
+    print("=" * 84)
+    md = out_md.read_text(encoding="utf-8")
+    # 去掉声明段（那里会写「不含异常判断」，本身是否定式表述）
+    body = md.split("## 本工具**没有**做的事")[0]
+    # 也去掉表头声明行
+    body = "\n".join(l for l in body.splitlines()
+                     if "不含任何" not in l and "判断" not in l)
+    for w in ("空转", "有问题", "不正常", "建议"):
+        chk(f"正文不出现「{w}」", False, w in body)
+    # 「异常」只在「异常/正常」这种对照表述里允许
+    bad_use = [l for l in body.splitlines()
+               if "异常" in l and "异常/正常" not in l]
+    chk("正文无「异常」作结论用", 0, len(bad_use))
+
+    print()
+    print("=" * 84)
+    print("⑤ 边界情况")
+    print("=" * 84)
+    # 不存在的文件
+    r = run("facts", str(tmp / "nope.jsonl"))
+    chk("文件不存在 → exit=4", 4, r.returncode)
+    chk("提示错误", True, "错误" in r.stderr or "不存在" in r.stderr)
+
+    # 空文件
+    empty = tmp / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    r = run("facts", str(empty))
+    chk("空文件 → exit=4", 4, r.returncode)
+
+    # 没有 turn 字段的 jsonl
+    no_turn = tmp / "no_turn.jsonl"
+    no_turn.write_text(
+        '{"type":"x","data":{"y":1},"time":1}\n' * 3, encoding="utf-8")
+    r = run("facts", str(no_turn))
+    chk("无 turn 字段 → exit=5", 5, r.returncode)
+    chk("提示格式不受支持", True, "格式" in r.stderr or "turn" in r.stderr)
+
+print()
+print("=" * 84)
+print(f"  {ok}/{total} 通过")
+print("=" * 84)
