@@ -10,7 +10,7 @@
 | 你想 | 看 |
 |---|---|
 | **10 分钟内跑起来** | **[QUICKSTART.md](QUICKSTART.md)** |
-| 只想要「一条路走完」的简单版 | **轻量版**（另一个库）：https://github.com/ysu201911040031/agent-controls-agent |
+| 只想要「一条路走完」的简单版 | 见另一个库（单流程应用版），本库不依赖它 |
 | 这个包管什么 | 各包 `SKILL.md` 的路由表 |
 | 验证结构对吗 | `python check_structure.py` |
 
