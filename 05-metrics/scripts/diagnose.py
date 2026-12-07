@@ -2,13 +2,19 @@
 # -*- coding: utf-8 -*-
 """ACAS · diagnose —— 把会话日志变成**可核对的事实表**。
 
-设计原则（来自 2026-12-07 的可行性验证）：
+设计原则（来自 2026-12-07 的可行性验证 + 多日志交叉验证）：
 
   **这一步只输出事实，不输出任何判断。**
 
   为什么：我曾设计「空转 = 某轮 assistant/message == 0」，
   实测发现 turn 13 有 32 次 assistant/message —— 判据是错的。
-  如果先写判断逻辑，会造出一个永远报 0 条的空转检测器，
+
+  后来又做了**多日志交叉验证**（2 个真实 DSH 日志 / 50 轮）：
+      `assistant == 0`  命中 **0 轮 / 50 轮（0.0%）**  → **判据彻底废弃**
+      `时长 > 15min`    命中 1 轮（2.0%）              → 阈值过高
+      最慢一轮（26m07s）有 91 次 assistant            → **慢轮往往产出最多**
+
+  如果先写判断逻辑，会造出一个永远报 0 条的检测器，
   然后以为「ACAS 没有空转问题」。**那比不做更糟。**
 
   所以顺序是：**先证明能测，再谈判断。**
@@ -19,10 +25,13 @@
   python diagnose.py facts <日志> --out report.md   # 写文件
   python diagnose.py probe                          # 查本机有哪些会话日志
 
-支持格式：
+支持格式（**目前仅 DSH 事件流**）：
   · .jsonl            直接读
   · .jsonl.zstd       Python 3.14+ 的 compression.zstd（一次解压即可，实测可用）
   · .zstd             同上
+
+  ⚠️ **不支持 WorkBuddy 的 jsonl**（那是消息流，无 `data.turn` 字段）。
+     遇到会明确报 `无 turn 字段`（exit=5），不会静默给错结论。
 
 纯标准库，无第三方依赖。
 """
@@ -59,9 +68,44 @@ FIELD_TIME_FALLBACK = ("createdAt", "timestamp", "ts")
 DATA_FIELD_STARTED = "startedAt"
 DATA_FIELD_FINISHED = "finishedAt"
 
+# 文件路径抽取。
+#
+# ⚠️ 2026-12-07 修过一个 bug：
+#   旧版 `[A-Za-z0-9_\-./\\]+\.(?:ui|...)` 里字符类含 `.`，
+#   导致 `.h` / `.cpp` / `-2026-11-30.md` 这种**纯扩展名碎片**也被当成文件。
+#   实测输出里出现了 `.h`、`.ui`、`-2026-11-30.md` —— 全是垃圾。
+#
+# 新版要求**必须字母数字下划线开头**，并在 `_clean_name()` 里再滤一次。
 FILE_RE = re.compile(
-    r"[A-Za-z0-9_\-./\\]+\.(?:ui|cpp|h|hpp|c|py|md|json|jsonl|log|qss|txt|yaml|yml|toml|sh|bat|ps1)\b"
+    r"[A-Za-z0-9_][A-Za-z0-9_\-./\\]*"
+    r"\.(?:ui|cpp|h|hpp|c|py|md|json|jsonl|log|qss|txt|yaml|yml|toml|sh|bat|ps1)\b"
 )
+
+# 已知的「裸扩展名」黑名单（兜底）
+_BARE_EXT = {
+    f".{e}" for e in ("ui", "cpp", "h", "hpp", "c", "py", "md", "json",
+                      "jsonl", "log", "qss", "txt", "yaml", "yml", "toml",
+                      "sh", "bat", "ps1")
+}
+
+
+def _clean_name(raw: str) -> str | None:
+    """把抽取到的原始串清洗成文件名。不是有效文件名则返回 None。"""
+    s = raw.replace("\\\\", "/").replace("\\", "/")
+    base = s.split("/")[-1].strip()
+    if not base or base in _BARE_EXT:
+        return None
+    # 去掉开头不是字母数字的字符（如残留的 `-` `.` `/`）
+    i = 0
+    while i < len(base) and not (base[i].isalnum() or base[i] == "_"):
+        i += 1
+    base = base[i:]
+    if len(base) < 4 or base in _BARE_EXT:
+        return None
+    # 必须真的以已知扩展名结尾
+    if not any(base.lower().endswith(e) for e in _BARE_EXT):
+        return None
+    return base
 
 
 # ───────────────────────────────────────────── 读日志
@@ -247,7 +291,7 @@ def per_turn_facts(events: list[dict]) -> list[dict]:
             r["tools"][name] += 1
             args = str(data.get("arguments") or "")
             for m in FILE_RE.findall(args):
-                base = m.replace("\\\\", "/").replace("\\", "/").split("/")[-1]
+                base = _clean_name(m)
                 if base:
                     r["files"].add(base)
         elif ty == "tool/result":
@@ -370,13 +414,44 @@ def render_md(ov: dict, facts: list[dict]) -> str:
     A("## 本工具**没有**做的事（写在明处）\n")
     A("| 没做 | 为什么 |")
     A("|---|---|")
-    A("| 判断哪一轮「空转」 | 判据未经真实数据验证。曾设计「`assistant/message == 0` = 空转」，"
-      "实测某轮有 32 次 assistant/message —— **判据是错的** |")
+    A("| ~~判断哪一轮「空转」~~ | **判据已废弃**，见下节 |")
     A("| 判断结论有没有证据 | 属第二阶段，需要接 `state.json` 的 `claims` |")
     A("| 判断有没有越界 | 属第二阶段，需要 `allowed_paths` |")
     A("| 任何「建议」 | 事实表不谈建议 |")
     A("")
-    A("**下一步（需另批）**：等判据被真实数据验证后，再加判断层。")
+
+    A("## ⚠️ 「空转」这条判据已废弃（多日志交叉验证结论）\n")
+    A("**原判据**：`空转 = 某轮 assistant/message == 0`\n")
+    A("**实测（2026-12-07，2 个真实 DSH 日志 / 50 轮）**：\n")
+    A("| 判据 | 数据 | 结论 |")
+    A("|---|---|---|")
+    A("| `assistant == 0` | **50 轮中 0 轮（0.0%）** | **完全站不住** |")
+    A("| `时长 > 15 min` | 50 轮中 1 轮（2.0%） | 阈值过高，几乎不触发 |")
+    A("| `时长 > 10 min` | 50 轮中 4 轮（8.0%） | 较现实 |")
+    A("| 慢轮里 assistant==0 | 1 个慢轮里 **0 个** | 与「没产出」**弱相关** |")
+    A("")
+    A("**关键发现**：最慢的那一轮（26m07s）有 **91 次 assistant/message** —— "
+      "慢轮往往**产出最多**，不是没产出。\n")
+    A("**因此**：`assistant == 0` 不是「降级使用」，而是**应当彻底废弃**。\n"
+      "一个永远返回 0 命中的判据属于「永不报警的哨兵」，"
+      "**比没有更危险**——它给人「已检查过、没问题」的错觉。\n")
+    A("**替代方向（未实现，需另批）**：三分法，而非二分法。\n")
+    A("| 慢轮特征 | 推测含义 |")
+    A("|---|---|")
+    A("| assistant 多 + tool 多 | 干重活，正常 |")
+    A("| assistant 少 + tool 多 | 可能卡在重试循环 |")
+    A("| assistant 少 + tool 少 | 可能卡在超时等待 |")
+    A("")
+
+    A("## 支持的日志格式（**目前仅一种**）\n")
+    A("| 格式 | 支持 | 说明 |")
+    A("|---|---|---|")
+    A("| **DSH**（`~/.dsh/sessions/**/session.v4.jsonl.zstd`）| ✅ | 事件流，有 `data.turn` |")
+    A("| WorkBuddy（`~/.workbuddy/projects/**/*.jsonl`）| ❌ | **消息流**，无 `turn` 字段，"
+      "需另一套解析逻辑 |")
+    A("")
+    A("**实测**：12 个候选日志里 10 个是 WorkBuddy 格式，"
+      "本工具会明确报 `无 turn 字段`（`exit=5`），**不会静默给出错误结论**。\n")
     return "\n".join(L)
 
 

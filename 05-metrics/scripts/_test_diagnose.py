@@ -92,6 +92,31 @@ else:
 
     print()
     print("=" * 84)
+    print("③b 文件清单不许有碎片（回归测试）")
+    print("=" * 84)
+    # 2026-12-07 修过的 bug：正则字符类含 `.`，导致 `.h` / `.cpp` /
+    # `-2026-11-30.md` 这种纯扩展名碎片被当成文件名。
+    BARE = {".ui", ".cpp", ".h", ".hpp", ".c", ".py", ".md", ".json",
+            ".jsonl", ".log", ".qss", ".txt", ".yaml", ".yml", ".toml",
+            ".sh", ".bat", ".ps1"}
+    all_files = [x for t in turns for x in t["files"]]
+    frag = [x for x in all_files if x in BARE]
+    chk("无纯扩展名碎片", 0, len(frag))
+    if frag:
+        print(f"       碎片样例: {frag[:8]}")
+
+    frag2 = [x for x in all_files if x.startswith(("-", ".", "/", "\\"))]
+    chk("无非法开头碎片", 0, len(frag2))
+    if frag2:
+        print(f"       样例: {frag2[:8]}")
+
+    short = [x for x in all_files if len(x) < 4]
+    chk("无过短文件名（<4 字符）", 0, len(short))
+    if short:
+        print(f"       样例: {short[:8]}")
+
+    print()
+    print("=" * 84)
     print("④ 只出事实，不出现判断词")
     print("=" * 84)
     md = out_md.read_text(encoding="utf-8")
