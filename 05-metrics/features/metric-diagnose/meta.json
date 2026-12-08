@@ -3,16 +3,17 @@
   "name": "会话日志事实表（diagnose）",
   "summary": [
     "把 DSH / WorkBuddy 两种会话日志变成可核对的事实表：每轮 assistant/tool 次数、涉及文件、起止时间、时长。只出事实不做判断。",
-    "「空转 = assistant==0」被推翻两次：先单日志说它错，再 50 轮说「彻底废弃」，最后 533 日志/3739 轮发现命中 176 次——其中 175 次是「用户刚发消息」，方向本身错。",
-    "正确方向是组合条件（assistant==0 且 时长>N 且 tool==0），但 3739 轮里只 1 个样本，不足以定 N，所以不实现。"
+    "判据被推翻三次：1单日志说assistant==0错 → 2五十轮说彻底废弃 → 3五百三十三日志发现命中176次但175个是「刚发消息」。",
+    "三分法已废弃：用nanobot签名判据一跑，我判的115个「重试循环」里真有重复的只1个——用轮次数量猜动作重复，层次错了。"
   ],
   "when": "想量化效果、想调规则、要看真实数据。",
   "sources": [
     "原始材料：ACAS P0 认领（2026-12-07）",
     "可行性验证：tools/_diag_feasibility.py",
-    "多日志交叉验证：tools/_cv3.py（533 日志 / 3739 轮）",
-    "命中抽查：tools/_zero_sample.py（176 个逐个列）",
-    "验收：tools/_t_diagnose.py（41 条）"
+    "多日志交叉验证：scripts/_cross_validate.py（533 日志 / 3739 轮）",
+    "命中抽查：scripts/_zero_sample.py（176 个逐个列）",
+    "外部判据对比：tools/_ext_compare.py（对照 CAUM / nanobot / dsh-governance）",
+    "验收：scripts/_test_diagnose.py（41 条）"
   ],
-  "lines": 394
+  "lines": 620
 }
