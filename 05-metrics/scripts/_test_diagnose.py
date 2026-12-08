@@ -206,5 +206,67 @@ if REAL.exists():
 
 print()
 print("=" * 84)
+print("⑧ 重复动作检测（动作级，2026-12-08 新增）")
+print("=" * 84)
+
+from diagnose import find_repeats  # noqa: E402
+
+
+def mk(tool, h):
+    return {"tool": tool, "hash": h, "preview": f"{tool}-args"}
+
+
+# 完全相同的 5 次 → 报 count=5
+rep = find_repeats([mk("Bash", "h1")] * 5)
+chk("同签名 5 次 → 报 1 条", 1, len(rep["same"]))
+chk("同签名 5 次 → count=5", 5, rep["same"][0]["count"] if rep["same"] else 0)
+
+# 恰好 3 次 → 不报（条件是 > 3，不是 >= 3）
+rep = find_repeats([mk("Bash", "h1")] * 3)
+chk("同签名 3 次 → 不报（条件是 >3）", 0, len(rep["same"]))
+
+# 4 次 → 报（4 > 3）
+rep = find_repeats([mk("Bash", "h1")] * 4)
+chk("同签名 4 次 → 报", 1, len(rep["same"]))
+
+# 同工具但参数不同 → 不报（签名含参数 hash）
+rep = find_repeats([mk("Bash", "h1"), mk("Bash", "h2"),
+                    mk("Bash", "h3"), mk("Bash", "h4")])
+chk("同工具不同参数 4 次 → 不报", 0, len(rep["same"]))
+
+# 模式重复：AB×3
+rep = find_repeats([mk("A", "a"), mk("B", "b")] * 3)
+chk("ABABAB → 检出模式重复", True, len(rep["patterns"]) > 0)
+if rep["patterns"]:
+    p = rep["patterns"][0]
+    chk("模式长度 = 2", 2, p["length"])
+    chk("重复次数 = 3", 3, p["repeats"])
+
+# 窗口=20：早期 5 次重复被挤出窗口 → 不报
+steps = [mk("X", "dup")] * 5 + [mk("Y", f"u{i}") for i in range(20)]
+rep = find_repeats(steps)
+chk("窗口=20：早期重复被挤出 → 不报", 0, len(rep["same"]))
+chk("窗口实际使用 20 步", 20, rep["window_used"])
+chk("总步数 25", 25, rep["steps_total"])
+
+# 正常多步（全不重复）→ 不报
+rep = find_repeats([mk("A", f"h{i}") for i in range(10)])
+chk("全不重复 10 步 → 不报同签名", 0, len(rep["same"]))
+chk("全不重复 10 步 → 不报模式", 0, len(rep["patterns"]))
+
+# 集成：真实日志输出里要有 repeat 字段
+if REAL.exists():
+    r = run("facts", str(REAL), "--json")
+    if r.returncode == 0:
+        d = json.loads(r.stdout)
+        t0 = d["turns"][0]
+        chk("turn 有 repeat_same_n 字段", True, "repeat_same_n" in t0)
+        chk("turn 有 repeat_pattern_n 字段", True, "repeat_pattern_n" in t0)
+        n_rep = sum(1 for t in d["turns"]
+                    if t.get("repeat_same_n") or t.get("repeat_pattern_n"))
+        chk("真实日志命中 0 轮（实测值）", 0, n_rep)
+
+print()
+print("=" * 84)
 print(f"  {ok}/{total} 通过")
 print("=" * 84)

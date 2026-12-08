@@ -2,9 +2,9 @@
   "id": "metric-diagnose",
   "name": "会话日志事实表（diagnose）",
   "summary": [
-    "把 DSH / WorkBuddy 两种会话日志变成可核对的事实表：每轮 assistant/tool 次数、涉及文件、起止时间、时长。只出事实不做判断。",
-    "判据被推翻三次：1单日志说assistant==0错 → 2五十轮说彻底废弃 → 3五百三十三日志发现命中176次但175个是「刚发消息」。",
-    "三分法已废弃：用nanobot签名判据一跑，我判的115个「重试循环」里真有重复的只1个——用轮次数量猜动作重复，层次错了。"
+    "把 DSH / WorkBuddy 两种会话日志变成可核对的事实表，并检出重复动作。只出事实不做判断。",
+    "重复动作检测照 nanobot CycleDetector：同 (tool,args) >3 次 或 2 步模式重复≥2 次，滚动窗口 20 步。3850 轮命中 6 个（0.156%）。",
+    "判据被推翻三次：1单日志说assistant==0错 → 2五十轮废弃 → 3五百三十三日志发现命中176次但175个是刚发消息。三分法已废弃（层次错）。"
   ],
   "when": "想量化效果、想调规则、要看真实数据。",
   "sources": [
@@ -13,7 +13,8 @@
     "多日志交叉验证：scripts/_cross_validate.py（533 日志 / 3739 轮）",
     "命中抽查：scripts/_zero_sample.py（176 个逐个列）",
     "外部判据对比：tools/_ext_compare.py（对照 CAUM / nanobot / dsh-governance）",
-    "验收：scripts/_test_diagnose.py（41 条）"
+    "重复动作验证：scripts/_check_repeat.py（3850 轮 / 命中 6）",
+    "验收：scripts/_test_diagnose.py（57 条）"
   ],
-  "lines": 620
+  "lines": 760
 }

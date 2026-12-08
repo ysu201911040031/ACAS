@@ -42,6 +42,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -367,6 +368,91 @@ def _event_ts(ev: dict) -> float | None:
     return None
 
 
+def _step_sig(ev: dict) -> tuple[str, str]:
+    """一个 tool/call 的签名：(工具名, 参数归一化后的 hash)。
+
+    对应 nanobot CycleDetector 的 `(tool_name, args)`。
+    **归一化只去掉空白和大小写，不做语义合并** —— 保守，宁可少判重复。
+    """
+    d = ev.get("data") or {}
+    name = d.get("name") or ""
+    args = str(d.get("arguments") or "")
+    norm = " ".join(args.lower().split())
+    h = hashlib.sha256(f"{name}|{norm}".encode()).hexdigest()[:12]
+    return name, h
+
+
+def _step_preview(ev: dict, limit=90) -> str:
+    """参数预览（给报告用，不参与判定）。"""
+    d = ev.get("data") or {}
+    a = str(d.get("arguments") or "")
+    a = " ".join(a.split())
+    return a[:limit]
+
+
+def find_repeats(steps: list[dict], max_same: int = 3,
+                 pattern_min_len: int = 2, pattern_min_repeats: int = 2,
+                 max_pattern_len: int = 6, window: int = 20) -> dict:
+    """找重复动作。**判据完全照 nanobot CycleDetector，不做自己的解释。**
+
+    两个策略（原文 `nanobot/agent/cycle_detector.py`）：
+      ① Same call repetition:  相同 (tool_name, args) 出现 **> max_same** 次
+      ② Pattern repetition:     长度 >= pattern_min_len 的连续片段
+                                重复 >= pattern_min_repeats 次
+
+    ⚠️ `window=20` 是**原文的滚动窗口**（`window_size: number of recent calls
+    to track`），不是整轮。
+    **2026-12-08 我第一版漏了这个，用整轮算，导致命中数从 1 涨到 24** ——
+    偏离原文就会得到和参照实现不一样的结果，这本身就是 bug 的信号。
+
+    返回 **原始事实**，不含「这是循环」这种判断：
+      same:    [{tool, hash, count, preview}]        按 count 降序
+      patterns:[{length, repeats, block:[tool名], first_pos}]
+    """
+    # 滚动窗口：只看最近 window 步
+    w = steps[-window:] if len(steps) > window else steps
+
+    same = []
+    cnt = Counter(s["hash"] for s in w)
+    for h, n in cnt.most_common():
+        if n > max_same:
+            first = next(s for s in w if s["hash"] == h)
+            same.append({"tool": first["tool"], "hash": h,
+                         "count": n, "preview": first["preview"]})
+
+    patterns = []
+    n_all = len(w)
+    for L in range(pattern_min_len, max_pattern_len + 1):
+        if n_all < L * pattern_min_repeats:
+            break
+        i = 0
+        while i + L * pattern_min_repeats <= n_all:
+            block = [s["hash"] for s in w[i:i + L]]
+            reps = 1
+            pos = i + L
+            while pos + L <= n_all and [s["hash"] for s in w[pos:pos + L]] == block:
+                reps += 1
+                pos += L
+            if reps >= pattern_min_repeats:
+                names = [s["tool"] for s in w[i:i + L]]
+                patterns.append({"length": L, "repeats": reps,
+                                 "block": names, "first_pos": i})
+                i = pos          # 跳过已匹配段，避免同一个重复被报多次
+            else:
+                i += 1
+
+    # 去重：同一个 (length, first_pos) 只留 repeats 最大的
+    seen = {}
+    for p in patterns:
+        k = (p["length"], p["first_pos"])
+        if k not in seen or p["repeats"] > seen[k]["repeats"]:
+            seen[k] = p
+    patterns = sorted(seen.values(), key=lambda x: (-x["repeats"], -x["length"]))
+
+    return {"same": same, "patterns": patterns,
+            "window_used": len(w), "steps_total": len(steps)}
+
+
 def per_turn_facts(events: list[dict]) -> list[dict]:
     """按 turn 聚合事实。**不做任何异常判断。**"""
     turns: dict[int, dict] = {}
@@ -384,6 +470,7 @@ def per_turn_facts(events: list[dict]) -> list[dict]:
             "step_start": 0, "reasoning": 0,
             "tools": Counter(),
             "files": set(),
+            "_steps": [],          # 工具调用序列（供循环检测，输出前删掉）
             "t_first": None, "t_last": None,
             "types": Counter(),
         })
@@ -410,6 +497,10 @@ def per_turn_facts(events: list[dict]) -> list[dict]:
             r["tool_call"] += 1
             name = data.get("name") or "?"
             r["tools"][name] += 1
+            # 记一笔步序（供循环检测）；只存必要字段，避免内存爆
+            nm, h = _step_sig(ev)
+            r["_steps"].append({"tool": nm, "hash": h,
+                                "preview": _step_preview(ev)})
             args = str(data.get("arguments") or "")
             for m in FILE_RE.findall(args):
                 base = _clean_name(m)
@@ -431,6 +522,8 @@ def per_turn_facts(events: list[dict]) -> list[dict]:
         dur = None
         if r["t_first"] is not None and r["t_last"] is not None:
             dur = r["t_last"] - r["t_first"]
+        # 循环检测（动作级）—— 只报事实，不判断「是否卡住」
+        rep = find_repeats(r["_steps"])
         out.append({
             "turn": t,
             "seq_min": r["seq_min"], "seq_max": r["seq_max"],
@@ -442,6 +535,10 @@ def per_turn_facts(events: list[dict]) -> list[dict]:
             "files_n": len(r["files"]),
             "files": sorted(r["files"]),
             "tools": dict(r["tools"].most_common()),
+            "repeat_same_n": len(rep["same"]),
+            "repeat_same": rep["same"][:6],
+            "repeat_pattern_n": len(rep["patterns"]),
+            "repeat_pattern": rep["patterns"][:4],
             "t_first": _fmt_time(r["t_first"]),
             "t_last": _fmt_time(r["t_last"]),
             "duration_s": None if dur is None else round(dur, 1),
@@ -618,9 +715,57 @@ def render_md(ov: dict, facts: list[dict]) -> str:
     A("| 卡在重复动作 | **动作级** | 同 `(tool_name, args)` > 3 次，或 2 步模式重复≥2 次 |")
     A("| 长时间零产出 | **轮次级** | `assistant==0 AND 时长>N AND tool==0` |")
     A("")
-    A("**两者都不在本工具实现** —— 前者判据清晰但需另写，后者样本只 1 个。\n")
-    return "\n".join(L)
+    A("**本工具现在实现的是「动作级」那一半**（见下一节）；"
+      "「轮次级」仍不实现（样本只 1 个）。\n")
 
+    A("## 重复动作（**只报次数，不判断是否卡住**）\n")
+    A("判据完全照 `nanobot CycleDetector`（HKUDS/nanobot PR#2271）：\n")
+    A("| 策略 | 条件 |")
+    A("|---|---|")
+    A("| 同一动作重复 | 相同 `(tool_name, args)` 出现 **> 3 次** |")
+    A("| 模式重复 | 长度 ≥2 的连续片段重复 **≥2 次** |")
+    A("")
+    A("**口径**：两者都只在**最近 20 步**的滚动窗口内统计（原文 `window_size=20`），"
+      "不是整轮。\n")
+    A("**⚠️ 本工具只输出「出现了几次 / 重复几轮」，"
+      "不输出「这是卡住了」这种判断。**\n")
+    A("理由：`>3 次` 这个阈值来自 nanobot 的默认值，"
+      "**没有在真实数据上标定过**。"
+      "同一动作出现 4 次可能是卡住，也可能是正常的多轮验证。"
+      "**本工具不下这个结论。**\n")
+
+    rep_turns = [f for f in facts
+                 if f.get("repeat_same_n") or f.get("repeat_pattern_n")]
+    A(f"### 汇总：{len(rep_turns)} / {len(facts)} 轮出现重复\n")
+    if rep_turns:
+        A("| turn | 时长 | tool | 同动作超3次 | 模式重复 |")
+        A("|---:|---|---:|---:|---:|")
+        for f in rep_turns:
+            A(f"| {f['turn']} | {f['duration_h']} | {f['tool_call']} | "
+              f"{f['repeat_same_n']} | {f['repeat_pattern_n']} |")
+        A("")
+
+        A("### 明细\n")
+        for f in rep_turns[:12]:
+            A(f"**turn {f['turn']}**　时长 {f['duration_h']}　"
+              f"tool {f['tool_call']}")
+            A("")
+            if f["repeat_same"]:
+                A("同动作超 3 次：")
+                for s in f["repeat_same"]:
+                    A(f"- `{s['tool']}` × **{s['count']}**　参数 `{s['preview']}`")
+                A("")
+            if f["repeat_pattern"]:
+                A("模式重复：")
+                for p in f["repeat_pattern"]:
+                    blk = " → ".join(f"`{x}`" for x in p["block"])
+                    A(f"- {p['length']} 步模式重复 **{p['repeats']}** 次：{blk}")
+                A("")
+    else:
+        A("（无）")
+        A("")
+
+    A("---\n")
     A("## 支持的日志格式（两种）\n")
     A("| 格式 | 支持 | 轮次怎么切 |")
     A("|---|---|---|")
