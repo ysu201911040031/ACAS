@@ -1,0 +1,17 @@
+{
+  "id": "mechanism-speaking",
+  "name": "说话方式（表达纪律）",
+  "summary": [
+    "三条来自开源提示词的原则：只给事实不给情绪 / 主动找盲点 / 八条禁令逐条对应 ACAS 失效模式。",
+    "三篇原文加起来只有 1,680 字节，但每条都能落成机器判据——长度与价值无关，这是我花 5 轮才纠正的判断。",
+    "本节只定「该查什么」，三条检查都未实装；不写永远返回 0 命中的检查器（见 ref-gotchas 第 4 条）。"
+  ],
+  "when": "写汇报、交回收单、要判「执行方是不是在表演」时。",
+  "sources": [
+    "refs/vibe-coding-cn/i18n/zh/prompts/coding_prompts/客观分析.md（577 B）",
+    "refs/vibe-coding-cn/i18n/zh/prompts/coding_prompts/人机对齐.md（321 B）",
+    "refs/vibe-coding-cn/i18n/zh/prompts/coding_prompts/(15,1)_Claude_Code_八荣八耻.md（782 B）",
+    "分类依据：ACAS资料库/05-踩坑台账/_coding_prompts_分类.md（P 类）"
+  ],
+  "lines": 172
+}
