@@ -16,6 +16,139 @@
 
 ---
 
+## ⚠️ 前置事实：ACAS 从未被真实跑过（2026-12-09 实测）
+
+**这一节放在最前面，因为它决定了下面所有评分现在都算不出来。**
+
+| 项 | 实测 |
+|---|---|
+| `ACAS/01-core/scripts/state.json` | **不存在** |
+| `alpha_omega.py score` | `exit=3`（找不到 state）|
+| v1 单体版的 state | 存在（96 KB）但有 **1 个**节点、**`receipts = 0`** |
+
+**含义**：**ACAS 建成至今，一次完整流程都没走过。**
+`state.json` 是 `orchestrate.py work-init` 建的 —— 没有它，说明
+`contract-draft → active → claim → receipt` 这条链从未在 ACAS 上跑过。
+
+### 2026-12-09 修的一个真 bug
+
+`alpha_omega.py` 的 `STATE_DEFAULT` 原来**写死指向 v1 单体版**：
+
+```python
+# 修之前
+STATE_DEFAULT = Path.home() / ".workbuddy/skills/agent-delegation-contract/scripts/state.json"
+```
+
+**后果**：`score` 一直在读**另一个库**的数据，而且因为 v1 那个文件真的存在，
+**它不会报错，只会说「数据不足」** —— 这比报错更隐蔽。
+
+**修之后**：
+
+```python
+STATE_DEFAULT = _ROOT / "01-core" / "scripts" / "state.json"   # ACAS 自己的
+```
+
+且 `load()` 找不到时**不再静默**，而是明确打印：
+
+```
+[错误] 找不到 ACAS 的 state 文件：
+        H:\agent\ACAS\01-core\scripts\state.json
+
+  这意味着：**ACAS 从未跑过真实任务**。
+  ...
+  注意：v1 单体版有 state（96,451 B），
+        但那是**另一个库**的数据，不能拿来算 ACAS 的分。
+```
+
+### 所以「Ω 缺口 4 个节点」这个说法是错的
+
+2026-12-09 早些时候我说「Ω 缺口仍是 4 个节点」 —— **这个判断不对。**
+
+真实情况不是「有了 1 个还差 4 个」，而是：
+
+> **ACAS 的 state 根本不存在，一个节点都没有。**
+> 缺的不是数量，是**「它被用过」这件事本身**。
+
+### 怎么才算「被用过」
+
+必须走完这条链，且 `state.json` 里有对应字段：
+
+| 步骤 | 命令 | 写进 state 的字段 |
+|---|---|---|
+| 建工作目录 | `work-init <节点>` | 节点条目 |
+| 起草契约 | `contract-draft <节点> ...` | `allowed_paths` / `done_when` / `rationale` / `risks` |
+| 提交评审 | `contract-active <节点>` | `state=active` |
+| **每条结论举证** | `claim <节点> --verify CMD --expect S` | `claims[]` |
+| **交结构化回收单** | `receipt <节点> --file F` | `receipts[]`（**Ω 的 S1 靠它**）|
+| 返工记账 | `receipt_repairs` | `receipt_repairs`（**S4 靠它**）|
+
+**Ω 的 5 个信号全部来自这些字段。少一个，对应信号就恒为 0。**
+
+### 工具链体检结果（2026-12-09，只读 + 一次演练）
+
+在真跑之前先查了「会不会因工具问题中断」：
+
+| 项 | 结果 |
+|---|---|
+| 43 个子命令 `--help` | **0 失败** |
+| 未定义名（AST 粗筛）| 只有 `__file__`（误报）|
+| `argparse default` 硬编码 | 16 处，**均无重复常量，不构成 bug** |
+| 跨脚本 state 路径 | 已统一（本次修复）|
+
+**结论：工具链可用。** 剩下的是「用」，不是「修」。
+
+### ⚠️ 演练发现的三个真问题（2026-12-09）
+
+在临时目录跑 `work-init` + `contract-draft` 验证链路，结果：
+
+**① `--base` 只影响工作目录，不影响 `state.json` 的位置**
+
+```bash
+orchestrate work-init SMOKE-01 --base <临时目录>     # 6 目录建在临时目录 ✓
+orchestrate contract-draft SMOKE-01 --base <临时目录>  # state.json 写进 ACAS 仓库 ⚠
+```
+
+`STATE = HERE / "state.json"`，`HERE` 是**脚本所在目录**，
+所以 `--base` 改不了它。
+
+**后果**：演练/试跑会污染 ACAS 的真实运行状态。
+**本次已手工清理**（`rm ACAS/01-core/scripts/state.json*` + 临时目录）。
+
+**建议**（未实现）：给 `orchestrate.py` 加 `--state-dir`，
+或者 `STATE` 支持环境变量覆盖。**但这是设计改动，需另批。**
+
+**② `state.json` 被 `.gitignore` 排除 —— 这是对的，但要知道**
+
+```
+.gitignore: state.json
+```
+
+**含义**：ACAS 的运行状态**不进 git**，只在本地。
+换机器、重克隆，`state.json` 就没了，**历史节点数据全部丢失**。
+
+**这和 `ref-gotchas` 第一条「台账是数据不是缓存」呼应** ——
+但那条讲的是「别误删」，这条是「它压根不在版本控制里」。
+
+**建议**：`backup` 命令（`orchestrate.py backup`）要定期跑，且备份文件要放到别处。
+
+**③ 演练确实建出了合法 state（证明链路通）**
+
+```
+节点: ['SMOKE-01']
+state=draft  键数=15
+```
+
+**15 个键**：`allowed_paths` / `assumptions` / `author` / `budget` /
+`checkpoints` / `claims` / `clauses` / `confirmed_at` / `confirmed_by` /
+`created_at` / `done_when` / `drafted_at` / `imported_from` /
+`out_of_scope` / `rationale` / `risks` / `review_log` / `self_approved` /
+`state` / `version` / `workdir`（略多于 15，含持续累积字段）。
+
+**说明 `contract-draft` 能正常写盘，三个必需字段（`allowed_paths` /
+`done_when` / `rationale`）都接受。**
+
+---
+
 ## 一、原论文缺什么（我读完了原文才说的）
 
 `A Formalization of Recursive Self-Optimizing Generative Systems` 给的是：

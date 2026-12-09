@@ -11,6 +11,19 @@
 评分必须由机器算，不能 AI 自评 —— 自评就是"自己批自己"，
 和 DSH 自抬信任分是同一个病。
 
+⚠️ 2026-12-09 修的一个 bug：
+  原来 `STATE_DEFAULT` 写死指向 **v1 单体版**的 state
+      ~/.workbuddy/skills/agent-delegation-contract/scripts/state.json
+  而 **ACAS 有自己的 state**
+      ACAS/01-core/scripts/state.json
+
+  **后果**：`alpha_omega.py score` 一直在读另一个库的数据。
+  实测那个 v1 文件里只有 1 个节点（REGPROBE-01）且 receipts=0，
+  而 ACAS 的 state **根本不存在** —— 说明 ACAS 从未被真实跑过。
+
+  现在改为：**默认找 ACAS 自己的 state**；找不到就明确报错，
+  并打印「ACAS 从未建过 state」这个事实，**不再静默去读 v1**。
+
 用法：
   python alpha_omega.py score [--state <path>] [--min-n 5]
   python alpha_omega.py rules            # 列出可优化的规则条目
@@ -20,12 +33,36 @@ import json
 import sys
 from pathlib import Path
 
-STATE_DEFAULT = Path.home() / ".workbuddy/skills/agent-delegation-contract/scripts/state.json"
+# ACAS 自己的 state：01-core/scripts/state.json
+# 本文件在 05-metrics/scripts/ 下，向上两级到仓库根，再进 01-core/scripts
+_HERE = Path(__file__).resolve()
+_ROOT = _HERE.parent.parent.parent          # 05-metrics/scripts -> 仓库根
+STATE_DEFAULT = _ROOT / "01-core" / "scripts" / "state.json"
+
+# v1 的老位置（只用于报错时提示，不默认读）
+STATE_V1 = (Path.home() / ".workbuddy/skills/agent-delegation-contract"
+            / "scripts/state.json")
 
 
 def load(state: Path) -> dict:
     if not state.exists():
-        print(f"[错误] 找不到 state 文件：{state}", file=sys.stderr)
+        print(f"[错误] 找不到 ACAS 的 state 文件：", file=sys.stderr)
+        print(f"        {state}", file=sys.stderr)
+        print("", file=sys.stderr)
+        print("  这意味着：**ACAS 从未跑过真实任务**。", file=sys.stderr)
+        print("  state.json 是 orchestrate.py 建的 —— 没有它，"
+              "说明没走 contract-draft → active → claim → receipt 这条链。",
+              file=sys.stderr)
+        print("", file=sys.stderr)
+        print("  怎么建：", file=sys.stderr)
+        print("    cd ACAS/01-core/scripts", file=sys.stderr)
+        print("    python orchestrate.py work-init <节点名>", file=sys.stderr)
+        print("    python orchestrate.py contract-draft <节点名> ...", file=sys.stderr)
+        print("", file=sys.stderr)
+        if STATE_V1.exists():
+            print(f"  注意：v1 单体版有 state（{STATE_V1.stat().st_size:,} B），", file=sys.stderr)
+            print("        但那是**另一个库**的数据，不能拿来算 ACAS 的分。", file=sys.stderr)
+            print("        真要读它：--state <那个路径>", file=sys.stderr)
         sys.exit(3)
     return json.loads(state.read_text(encoding="utf-8"))
 
