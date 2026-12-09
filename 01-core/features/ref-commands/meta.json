@@ -4,12 +4,13 @@
   "summary": [
     "orchestrate.py 的 40 个命令速查 + 9 个退出码全表；2/3/4 的重叠判据是「错在输入还是错在状态」。",
     "诊断类能力是独立脚本，不是 orchestrate.py 的子命令：diagnose.py / alpha_omega.py / check_structure.py。",
-    "diagnose.py 只支持 DSH 与 WorkBuddy 两种日志格式，未知格式报 exit=5，不静默给错结论。"
+    "⚠️ DSH 的 turnOutline.prompt 只存前 50 字，派单全文读不到 —— 派单必须自己落盘留档。"
   ],
-  "when": "要开始一次委托、要定契约、要看流程走到哪一步、要跑诊断脚本。",
+  "when": "要开始一次委托、要定契约、要看流程走到哪一步、要跑诊断脚本、要事后核对派单。",
   "sources": [
     "commands",
-    "2026-12-09 补：diagnose 独立脚本登记"
+    "2026-12-09 补：diagnose 独立脚本登记",
+    "2026-12-09 补：DSH prompt 只存 50 字（实测会话 dd5f3271）"
   ],
-  "lines": 115
+  "lines": 146
 }
