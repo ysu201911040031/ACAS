@@ -2,13 +2,14 @@
   "id": "ref-commands",
   "name": "命令与退出码全表",
   "summary": [
-    "⚠️ 2/3/4 有重叠：判据是「错在输入还是错在状态」",
-    "- 输入给了但值不对 → 2",
-    "- 输入指向的东西不存在 → 3"
+    "orchestrate.py 的 40 个命令速查 + 9 个退出码全表；2/3/4 的重叠判据是「错在输入还是错在状态」。",
+    "诊断类能力是独立脚本，不是 orchestrate.py 的子命令：diagnose.py / alpha_omega.py / check_structure.py。",
+    "diagnose.py 只支持 DSH 与 WorkBuddy 两种日志格式，未知格式报 exit=5，不静默给错结论。"
   ],
-  "when": "要开始一次委托、要定契约、要看流程走到哪一步。",
+  "when": "要开始一次委托、要定契约、要看流程走到哪一步、要跑诊断脚本。",
   "sources": [
-    "commands"
+    "commands",
+    "2026-12-09 补：diagnose 独立脚本登记"
   ],
-  "lines": 110
+  "lines": 115
 }

@@ -85,6 +85,44 @@
 
 ---
 
+## 独立脚本（**不是 orchestrate.py 的子命令**）
+
+> ⚠️ 下面这些是**单独的文件**，不通过 `orchestrate.py <子命令>` 调用。
+> 写进这一节是为了不让人误以为 `orchestrate.py diagnose` 能跑。
+
+| 脚本 | 位置 | 何时用 |
+|---|---|---|
+| `diagnose.py facts <日志>` | `05-metrics/scripts/` | **把会话日志变成事实表**（每轮次数/文件/时长）+ 检出重复动作 |
+| `diagnose.py probe` | 同上 | 探测本机有哪些会话日志 |
+| `alpha_omega.py score` | `05-metrics/scripts/` | 算 `score(G)` 五信号（数据不足会 `exit=4` 拒绝）|
+| `alpha_omega.py rules` | 同上 | 列可优化规则 + 三条防自欺约束 |
+| `check_structure.py` | 仓库根 | 结构五查（包/总管/功能/manifest/路由表）|
+| `check_pluggable.py` | 仓库根 | 可插拔四查（core 无外依赖 / 自包含 / 缺降级 / 行数上限）|
+
+### `diagnose.py facts` 用法
+
+```bash
+python 05-metrics/scripts/diagnose.py facts <日志> [--json] [--out F] [--format dsh|workbuddy]
+```
+
+| 支持格式 | 轮次怎么切 |
+|---|---|
+| **DSH**（`~/.dsh/sessions/**/session.v4.jsonl.zstd`）| `data.turn` |
+| **WorkBuddy**（`~/.workbuddy/projects/**/*.jsonl`）| `providerData.startsNewUserRequest` |
+
+**退出码**（与主表口径一致）：
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 4 | 文件不存在 / 空文件 / zstd 解压失败 |
+| 5 | **无法识别格式**（既无 `data.turn` 也无 `timestamp`）|
+
+**输出什么**：整体（事件数/轮次/时间范围）+ 逐轮（assistant/tool 次数、文件数、时长）
++ 每轮工具分布 + 每轮文件清单 + **重复动作**（同签名 >3 次 / 模式重复≥2，窗口 20 步）。
+
+**不输出什么**：任何「空转 / 有病 / 建议」类判断。见 `ref-gotchas` 第 4 条。
+
 ---
 
 ## 退出码全表
