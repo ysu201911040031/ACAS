@@ -94,11 +94,11 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `research-six-projects`　六个开源项目结论　（314 行）
+- `research-six-projects`　六个开源项目结论　（320 行）
   > 六个成熟项目，六个都没解决「它说做完了，我怎么知道真假」。
-- `research-os-lessons`　OS 项目教训　（266 行）
+- `research-os-lessons`　OS 项目教训　（272 行）
   > ﻿# 从三个真实项目抽出的纪律
-- `research-concepts`　进阶概念　（173 行）
+- `research-concepts`　进阶概念　（179 行）
   > 为什么：原来 contract-extend 让执行方直接改 allowedpaths = 自己扩权。
-- `research-when-to-split`　何时拆子代理/新开会话　（221 行）
+- `research-when-to-split`　何时拆子代理/新开会话　（227 行）
   > 1. 先拆子代理，再考虑新开会话 —— 成本差约 3 倍。

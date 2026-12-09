@@ -7,19 +7,19 @@
     {
       "id": "metric-score",
       "name": "score 五信号评分",
-      "lines": 228,
+      "lines": 381,
       "summary": "A Formalization of Recursive Self-Optimizing Generative Systems 给的是："
     },
     {
       "id": "metric-real-data",
       "name": "真实任务实测数据",
-      "lines": 311,
+      "lines": 317,
       "summary": "「20 步」不是硬阈值。"
     },
     {
       "id": "metric-diagnose",
       "name": "会话日志事实表",
-      "lines": 166,
+      "lines": 592,
       "summary": "把会话日志变成可核对的事实表：每轮 assistant/tool 次数、涉及文件、起止时间、时长。只出事实不做判断。"
     }
   ]

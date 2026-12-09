@@ -55,13 +55,13 @@
     {
       "id": "ref-commands",
       "name": "命令与退出码全表",
-      "lines": 201,
+      "lines": 227,
       "summary": "⚠️ 2/3/4 有重叠：判据是「错在输入还是错在状态」"
     },
     {
       "id": "ref-gotchas",
       "name": "踩坑记录",
-      "lines": 210,
+      "lines": 261,
       "summary": "2026-12-06 我删过 state.json，19 条结论台账全丢，还没备份。"
     },
     {

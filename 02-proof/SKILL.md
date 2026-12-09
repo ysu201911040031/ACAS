@@ -100,13 +100,13 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `proof-three-checks`　举证三查　（67 行）
+- `proof-three-checks`　举证三查　（73 行）
   > 1. 它说做了的，有没有证据？
-- `proof-receipt`　结构化回收单　（52 行）
+- `proof-receipt`　结构化回收单　（58 行）
   > 六字段（对齐主流 handoff 规范）：
-- `proof-owner`　下一手归谁（三值）　（55 行）
+- `proof-owner`　下一手归谁（三值）　（61 行）
   > 这不是状态，是从事实算出来的（纯函数，所以永远不会和实际不一致）。
-- `proof-checkpoint`　检查点与回滚　（40 行）
+- `proof-checkpoint`　检查点与回滚　（46 行）
   > 什么时候拍：契约批准后（基线）/ 每完成一件 / merge 前。
-- `proof-failure`　失败处理　（17 行）
+- `proof-failure`　失败处理　（23 行）
   > （无摘要）

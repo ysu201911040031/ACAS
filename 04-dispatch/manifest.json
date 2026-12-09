@@ -7,13 +7,13 @@
     {
       "id": "dispatch-tool-usage",
       "name": "派单里的工具用法",
-      "lines": 39,
+      "lines": 45,
       "summary": "为什么必须自动生成（2026-12-07 诊断数据）："
     },
     {
       "id": "dispatch-role-identity",
       "name": "角色身份块",
-      "lines": 291,
+      "lines": 297,
       "summary": "1. 两个真实会话的对照是决定性的：SESSION-C 跑了 4 个子代理全部 completed；"
     }
   ]
