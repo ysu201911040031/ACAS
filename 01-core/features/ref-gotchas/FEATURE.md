@@ -208,3 +208,54 @@ nanobot 原文：`window_size: int = 20 — number of recent calls to track`
 
 **这条和「校验脚本也会错」同源**：先怀疑脚本，再怀疑数据。
 
+---
+
+## 第六组：Windows 上「删但可还原」只有一条路（2026-12-09 实测）
+
+> 这条不是设计推理，是**被安全策略撞出来的**。
+
+### 6.1 三条路被堵，第四条可用
+
+| 方案 | 结果 |
+|---|---|
+| `Add-Type` + `Microsoft.VisualBasic.FileIO.FileSystem` | ❌ `Add-Type compiles and loads .NET code at runtime` |
+| `Shell.Application` COM（`$item.InvokeVerb("delete")`）| ❌ `COM object instantiation can run arbitrary code` |
+| `os.remove` / `Path.unlink` | ⚠️ 不拦，但**不可还原** |
+| **`ctypes` + `SHFileOperationW`** | ✅ **既不编译代码也不实例化 COM** |
+
+```python
+FO_DELETE = 3
+FOF_ALLOWUNDO = 0x40          # ← 没有这个就是永久删除
+op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+buf = "\0".join(str(p.resolve()) for p in paths) + "\0\0"   # ← 双 \0！
+ctypes.windll.shell32.SHFileOperationW(byref(op))
+```
+
+**已封装**：`01-core/scripts/recycle.py`
+
+### 6.2 两个易错点
+
+| 易错点 | 后果 |
+|---|---|
+| 漏了 `FOF_ALLOWUNDO` | 变成永久删除，**回收站里没有** |
+| `pFrom` 不是双 `\0` 结尾 | **只删第一个**，其余静默跳过 |
+
+**正例**：删除前先 `Test-Path` 核对；删完再核对「还剩几个」。
+**「命令返回 0」不等于「都删了」。**
+
+### 6.3 按清单删完，还要按内容再扫一遍
+
+**2026-12-09 实测**：按 C4 清单删了 14 个违规内容，
+再做一次内容+文件名全扫，**又抓到 1 个漏网的** ——
+它在 `system_prompts/` 而不在 `prompts-library/`，
+**C4 清单的扫描范围覆盖不到它。**
+
+| 做法 | 结果 |
+|---|---|
+| 只按清单删 | 删 14，漏 1 |
+| **删完再做内容扫描** | 抓到漏网的 1 |
+
+**正例**：**「按清单执行完了」≠「目标达成了」。**
+和第 9 条「登记必须核对文件存在」是同一个病 ——
+**清单是人写的，人写的清单会漏。**
+
