@@ -16,5 +16,5 @@
     "重复动作验证：scripts/_check_repeat.py（3850 轮 / 命中 6）",
     "验收：scripts/_test_diagnose.py（57 条）"
   ],
-  "lines": 760
+  "lines": 592
 }
