@@ -6,3 +6,11 @@ _node/
 
 # v2 封存（已并入 v3）
 _archive/v2-plugins-6/
+
+# 运行数据：不是源码，不进版本控制
+# state.json 早就排除了；trust.json 是同一类（信任分台账），2026-12-10 补
+# 注意：这两份都不在 git 里 → 换机器/重克隆会丢，靠 backup 命令另行备份
+trust.json
+
+# 工作目录：orchestrate work-init 建的，含真实任务产物，按需单独管理
+work/
