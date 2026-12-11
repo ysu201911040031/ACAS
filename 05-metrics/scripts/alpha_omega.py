@@ -100,7 +100,21 @@ def node_signals(n: dict) -> dict:
     )
     s1 = 1.0 if (accepted and rework == 0) else 0.0
 
-    # S2 判据被顶回：review_log 里 action 含 "reject" / "rework" 的条数
+    # S2 判据被顶回：review_log 里 action 命中下列词的条数
+    #
+    # ⚠️ 2026-12-11 审计结论：**只有 `reject` 是真在用的**。
+    #
+    #   生产方（orchestrate.py）写 review_log 时 action 的取值实测为：
+    #       active / adopt / reject / review
+    #   这里认 4 个词，其中 3 个（rework / pushback / 顶回）**永远不会被写出**。
+    #
+    #   为什么**不删**这 3 个死词：
+    #     · S2 功能正常（`reject` 能命中），不是死分 —— 与 S1/S3 不同
+    #     · 保留是**防御性冗余**：将来若有人改用别的词，判据仍然生效
+    #     · 删了反而降低鲁棒性
+    #
+    #   为什么**要记这一笔**：下次读这段代码时，别以为那 3 个词真的在生效。
+    #   完整审计见 `ACAS资料库/05-踩坑台账/_enum_audit.md`。
     s2 = sum(1 for x in rl
              if any(k in str(x.get("action") or "").lower()
                     for k in ("reject", "rework", "pushback", "顶回")))
@@ -145,7 +159,20 @@ def node_signals(n: dict) -> dict:
         "claims": len(claims),
         "receipts": len(receipts),
         "skips": len(skips),
+        # 宽松口径：有任何一条痕迹就算「有数据」。
+        #
+        # ⚠️ 2026-12-11 记：这个口径**偏宽**，会虚高节点数。
+        #   实测 `taskflow`：0 claims / 0 receipts / 4 条 review_log → 也算「有数据」。
+        #
+        #   为什么不改：改了数字会从 2 掉到 1，需要先确认没把它当进度。
+        #   所以这里**同时**给一个严格口径 `has_evidence`，两个都显示，
+        #   让读的人自己判断 —— 而不是我单方面换一个口径、数字悄悄变小。
         "has_data": bool(claims or receipts or rl or ws),
+        # 严格口径：**必须交过回收单**才算「真跑过」。
+        #   理由：`claims` 只证明「验过某条结论」，`review_log` 只证明「有人看过」，
+        #   只有 `receipts` 才说明「这个节点走完了、有人交活儿」。
+        #   对应口径说明见 `05-metrics/features/metric-score/FEATURE.md`。
+        "has_evidence": bool(receipts),
     }
 
 
@@ -173,9 +200,15 @@ def cmd_score(a) -> int:
         sigs.append(node_signals(n2))
 
     with_data = [s for s in sigs if s["has_data"]]
+    with_ev = [s for s in sigs if s["has_evidence"]]
     print(f"# α 评分 · 契约规则集的质量\n")
     print(f"  节点总数 {len(sigs)}　有数据 {len(with_data)}　"
           f"要求最少 {a.min_n}")
+    # 两个口径都报，避免「换个口径数字就变了」的困惑
+    print(f"  　└ 严格口径（交过回收单）{len(with_ev)} 个")
+    if len(with_ev) < len(with_data):
+        print(f"  　└ 差的 {len(with_data) - len(with_ev)} 个："
+              f"有 claim/review 但**没交回收单** → 不算走完流程")
 
     if len(with_data) < a.min_n:
         print()
@@ -186,8 +219,9 @@ def cmd_score(a) -> int:
         print()
         print("  各节点原始信号（仅供查看，不是分数）：")
         for s in sigs:
-            mark = "有数据" if s["has_data"] else "空"
-            print(f"    {s['node']:<18} state={str(s['state']):<10} {mark}  "
+            mark = "有数据" if s["has_data"] else "空  "
+            ev = "已交单" if s["has_evidence"] else "未交单"
+            print(f"    {s['node']:<18} state={str(s['state']):<10} {mark}/{ev}  "
                   f"claims={s['claims']} receipts={s['receipts']} "
                   f"S2={s['S2_criteria_pushed_back']} S3={s['S3_out_of_scope']} "
                   f"S4={s['S4_rework_rounds']}")
