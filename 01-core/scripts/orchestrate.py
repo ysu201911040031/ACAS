@@ -2389,7 +2389,8 @@ def cmd_budget(a) -> int:
         return die(3, f"[拒绝] 没有节点 {a.node!r}")
 
     TURN_LIMIT = a.turn_limit or TURN_LIMIT_DEFAULT
-    TOKEN_LIMIT = a.token_limit or TOKEN_LIMIT_DEFAULT
+    # token 上限：a.token_limit 显式给了就用，否则用常量（默认 None = 无上限）
+    TOKEN_LIMIT = a.token_limit if a.token_limit is not None else TOKEN_LIMIT_DEFAULT
 
     b = n.setdefault("budget", {"turns": 0, "tokens": 0, "history": []})
 
@@ -2399,11 +2400,14 @@ def cmd_budget(a) -> int:
         jsave(STATE, d)
 
     pct_t = b["turns"] / TURN_LIMIT * 100 if TURN_LIMIT else 0
-    pct_k = b["tokens"] / TOKEN_LIMIT * 100 if TOKEN_LIMIT else 0
+    pct_k = (b["tokens"] / TOKEN_LIMIT * 100) if TOKEN_LIMIT else 0.0
 
     print(f"# 预算 · {a.node}\n")
     print(f"  turn  {b['turns']:>6} / {TURN_LIMIT}　{pct_t:>5.0f}%")
-    print(f"  token {b['tokens']:>6} / {TOKEN_LIMIT}　{pct_k:>5.0f}%")
+    if TOKEN_LIMIT:
+        print(f"  token {b['tokens']:>6} / {TOKEN_LIMIT}　{pct_k:>5.0f}%")
+    else:
+        print(f"  token {b['tokens']:>6} （无上限，只记账）")
 
     # 明细（让人看清是哪些动作累出来的）
     hist = b.get("history") or []
@@ -2416,7 +2420,7 @@ def cmd_budget(a) -> int:
     over = []
     if b["turns"] > TURN_LIMIT:
         over.append("turn")
-    if b["tokens"] > TOKEN_LIMIT:
+    if TOKEN_LIMIT and b["tokens"] > TOKEN_LIMIT:
         over.append("token")
 
     if over:
@@ -3110,18 +3114,22 @@ def cmd_contract_reject(a) -> int:
 
 TURN_LIMIT_DEFAULT = 15
 
-# token 上限：**按真实任务实测改过一次**
+# token 上限：**2026-12-12 用户要求去掉**
 #
-# 原来 50000。2026-12-07 从真实任务日志里量出来：
-#   一次 8 页签的 UI 重构，12 轮，**输入 1,235,577 / 输出 418,991**
-#   单轮最高 turn 8 = 371,424 输入
+# 历史：
+#   原来 50000 → 2026-12-07 实测真实任务输入 1,235,577（24 倍），改成 2,000,000。
+#   但即使改成 200 万，它仍然是**猜测出来的阈值**：
+#     用户原话：「这个token限定去掉」
 #
-# 也就是说 50000 是**真实用量的 1/24** —— 它从来不会"差不多"，只会**立刻判定超限**。
-# 一个永远误报的闸门，等于没有闸门（和"靠人记得填的预算=没有预算"是同一个病）。
+# 现在的语义：**token 只记账、不拦截**。
+#   · 照旧累加（`_tick` 的 tokens 不动）、照旧显示（`budget` / `owner`）
+#   · 但**不再因 token 超限而拒绝派单 / 判定轮人**
+#   · `TOKEN_LIMIT_DEFAULT = None` 表示"无上限"
 #
-# 改成 200 万：比实测最大值（124 万）留 60% 余量，
-# 足够一个 20 轮的中型任务，又能在真有异常时报警。
-TOKEN_LIMIT_DEFAULT = 2_000_000
+# 为什么删而不是调大：任何固定 token 阈值都会随着任务规模变化而失真，
+# 而 turn 数（做了几件有产出的事）是**可控且与规模无关**的度量。
+# 要低成本就用 turn 限，不要用猜出来的 token 数。
+TOKEN_LIMIT_DEFAULT = None        # None = 不设上限，只记账
 
 
 def _tick(n: dict, kind: str, turns: int = 1, tokens: int = 0) -> None:
@@ -3147,11 +3155,18 @@ def _budget_warn(n: dict, where: str = "") -> None:
     t = int(b.get("turns") or 0)
     k = int(b.get("tokens") or 0)
     pct_t = t / TURN_LIMIT_DEFAULT * 100
-    pct_k = k / TOKEN_LIMIT_DEFAULT * 100
-    if t > TURN_LIMIT_DEFAULT or k > TOKEN_LIMIT_DEFAULT:
-        say(n, "oob", f"**预算超了**{where}：turn {t}/{TURN_LIMIT_DEFAULT}"
-                      f"（{pct_t:.0f}%），token {k}/{TOKEN_LIMIT_DEFAULT}（{pct_k:.0f}%）"
-                      f"\n  按规则该停：跳过这件（skip）或拆小，不要继续硬推。")
+    # token 无上限时（TOKEN_LIMIT_DEFAULT = None）不算百分比，也不报警
+    pct_k = (k / TOKEN_LIMIT_DEFAULT * 100) if TOKEN_LIMIT_DEFAULT else 0.0
+    over_t = t > TURN_LIMIT_DEFAULT
+    over_k = bool(TOKEN_LIMIT_DEFAULT) and k > TOKEN_LIMIT_DEFAULT
+    if over_t or over_k:
+        parts = []
+        if over_t:
+            parts.append(f"turn {t}/{TURN_LIMIT_DEFAULT}（{pct_t:.0f}%）")
+        if over_k:
+            parts.append(f"token {k}/{TOKEN_LIMIT_DEFAULT}（{pct_k:.0f}%）")
+        say(n, "oob", f"**预算超了**{where}：" + "，".join(parts)
+                      + "\n  按规则该停：跳过这件（skip）或拆小，不要继续硬推。")
     elif pct_t > 80 or pct_k > 80:
         say(n, "oob", f"（预算已用 {pct_t:.0f}% / {pct_k:.0f}%，接近上限）")
 
@@ -3194,9 +3209,11 @@ def cmd_dispatch_note(a) -> int:
         print(f"       查原因：orchestrate.py owner {a.node}", file=sys.stderr)
         print(f"       常见原因：", file=sys.stderr)
         if int(b.get("turns") or 0) > TURN_LIMIT_DEFAULT or \
-           int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT:
-            print(f"         · **预算已超**（turn {b.get('turns', 0)}/{TURN_LIMIT_DEFAULT}"
-                  f"　token {b.get('tokens', 0)}/{TOKEN_LIMIT_DEFAULT}）", file=sys.stderr)
+           (TOKEN_LIMIT_DEFAULT and int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT):
+            _bparts = [f"turn {b.get('turns', 0)}/{TURN_LIMIT_DEFAULT}"]
+            if TOKEN_LIMIT_DEFAULT:
+                _bparts.append(f"token {b.get('tokens', 0)}/{TOKEN_LIMIT_DEFAULT}")
+            print(f"         · **预算已超**（{'　'.join(_bparts)}）", file=sys.stderr)
             print(f"           → 不要再派新活，**直接交回收单**（receipt），", file=sys.stderr)
             print(f"             把没做完的写进 `not_done`，下一轮再继续（已有成果不丢）。",
                   file=sys.stderr)
@@ -3885,7 +3902,8 @@ def derive_owner(n: dict) -> str:
     b = n.get("budget") or {}
     if int(b.get("turns") or 0) > TURN_LIMIT_DEFAULT:
         return "human"
-    if int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT:
+    # token 无上限时（TOKEN_LIMIT_DEFAULT = None）不参与「归人」判定
+    if TOKEN_LIMIT_DEFAULT and int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT:
         return "human"
     if _depth_of(n) > MAX_DEPTH:
         return "human"
@@ -3945,8 +3963,11 @@ def cmd_owner(a) -> int:
     rows = [
         ("预算 turn", f"{b.get('turns', 0)} / {TURN_LIMIT_DEFAULT}",
          int(b.get("turns") or 0) > TURN_LIMIT_DEFAULT, "human"),
-        ("预算 token", f"{b.get('tokens', 0)} / {TOKEN_LIMIT_DEFAULT}",
-         int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT, "human"),
+        ("预算 token",
+         (f"{b.get('tokens', 0)} / {TOKEN_LIMIT_DEFAULT}"
+          if TOKEN_LIMIT_DEFAULT else f"{b.get('tokens', 0)}（无上限，只记账）"),
+         bool(TOKEN_LIMIT_DEFAULT) and int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT,
+         "human"),
         ("层数 depth", f"{_depth_of(n)} / {MAX_DEPTH}",
          _depth_of(n) > MAX_DEPTH, "human"),
         ("工作区失败", f"{len(n.get('ws_failures') or [])} 次（≥2 就退）",
@@ -3976,7 +3997,7 @@ def cmd_owner(a) -> int:
         print("## 该做什么（agent 推不动了）\n")
         if int(b.get("turns") or 0) > TURN_LIMIT_DEFAULT:
             print("  预算超了：`skip` 掉这件，或拆成几件小的。")
-        elif int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT:
+        elif TOKEN_LIMIT_DEFAULT and int(b.get("tokens") or 0) > TOKEN_LIMIT_DEFAULT:
             print("  token 超了：`skip` 掉这件，或拆成几件小的。")
         elif _depth_of(n) > MAX_DEPTH:
             print("  层数超了：别再派，把这件事 skip 掉。")

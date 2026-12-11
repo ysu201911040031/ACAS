@@ -31,7 +31,7 @@ orchestrate.py owner <节点>
 
 **判据（前者压过后者）**：
 
-1. 预算超（turn>15 或 token>50k）→ human
+1. 预算超（turn>15）→ human　（**token 已不参与判定**，见 `limit-budget` 2026-12-12 变更）
 2. 层数超（depth>8）→ human
 3. 工作区失败 ≥2 次 → human
 4. 回收单被拒 ≥3 次 → human

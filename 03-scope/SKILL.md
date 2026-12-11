@@ -29,7 +29,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 | 你想干什么 | 功能 id | 它管什么 |
 |---|---|---|
 | 不许再往下派 agent | `limit-depth` | `depth > 8` 直接拒绝派单 |
-| 担心 token 烧穿 | `limit-budget` | turn ≤15 / token ≤200万（按实测改过） |
+| 担心 token 烧穿 | `limit-budget` | turn ≤15（**token 只记账，2026-12-12 起无上限**） |
 | 同类错误反复犯 | `limit-two-strikes` | 两次就丢分支，别试第三次 |
 | 要在隔离区改 | `auth-worktree` | 动手前开独立 worktree |
 | 要喂编译日志/Issue | `auth-external-text` | 必须落文件，只引用路径，不拼进派单 |
