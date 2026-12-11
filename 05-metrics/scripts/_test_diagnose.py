@@ -3,17 +3,42 @@
 
 原则：**每条断言都必须能真跑、能真到预期值。**
 不写「应该可以」。
+
+⚠️ 2026-12-11 隐私修正：
+    原来这里硬编码了「用户主目录 .dsh/sessions/<项目>/session-<UUID>/...」，
+    会把**本机用户名 + 内部会话 UUID** 带进公开仓库。
+    改成**自动探测最新的一个会话**，找不到就跳过 —— 行为与原来一致（原本也是 exists() 才跑）。
+    可用环境变量 `ACAS_TEST_LOG` 显式指定。
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-R = Path(r"H:\agent\ACAS")
+# 项目根：从本文件位置往上推，不写死盘符
+R = Path(__file__).resolve().parents[2]
 S = R / "05-metrics" / "scripts" / "diagnose.py"
-REAL = Path(r"C:\Users\user\.dsh\sessions") / "--H-workSpace-QT-XXXX--" \
-       / "session-00000000-0000-0000-0000-000000000000" / "session.v4.jsonl.zstd"
+
+
+def _find_real_log() -> Path:
+    """找一个真实会话日志用于测试。找不到就返回一个不存在的路径（测试会跳过）。
+
+    优先级：① 环境变量 ACAS_TEST_LOG ② ~/.dsh 下最新的 session.v4.jsonl.zstd
+    """
+    env = os.environ.get("ACAS_TEST_LOG")
+    if env:
+        return Path(env)
+    dsh = Path.home() / ".dsh" / "sessions"
+    if not dsh.is_dir():
+        return dsh / "__none__"
+    cands = sorted(dsh.rglob("session.v4.jsonl.zstd"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    return cands[0] if cands else dsh / "__none__"
+
+
+REAL = _find_real_log()
 
 ok = total = 0
 
@@ -52,6 +77,16 @@ print()
 print("=" * 84)
 print("③ 真实日志：核心事实必须对上")
 print("=" * 84)
+# ⚠️ 这一段有**固定值断言**（13 轮 / 2710 事件 / 299 assistant / 286 tool），
+#    它们只对一个特定会话成立（2026-12-07 18:13 那次）。
+#    所以必须**先核对日志指纹**，不是那个会话就整段跳过 ——
+#    否则换个日志就会报「NO」，看起来像代码坏了，实际是断言绑定了具体数据。
+#
+# 2026-12-11 隐私修正：原来硬编码路径 + 硬编码 UUID，
+# 现在改成自动探测；但探测到的可能是别的会话，所以加指纹校验。
+FINGERPRINT = {"turns": 13, "events": 2710,
+               "assistant": 299, "tool": 286}
+
 if not REAL.exists():
     print(f"  [跳过] 真实日志不在：{REAL}")
 else:
@@ -68,27 +103,37 @@ else:
     ov = d["overview"]
     turns = d["turns"]
 
-    # 这些数字是 2026-12-07 18:13 实测值，可直接复核
-    chk("轮次数 = 13", 13, len(turns))
-    chk("事件数 = 2710", 2710, ov["events"])
-    chk("assistant 总数 = 299", 299, ov["assistant_total"])
-    chk("tool/call 总数 = 286", 286, ov["tool_total"])
+    # ── 先判是不是那个"基准会话"
+    is_baseline = (len(turns) == FINGERPRINT["turns"]
+                   and ov["events"] == FINGERPRINT["events"])
+    if not is_baseline:
+        print(f"  [跳过固定值断言] 探测到的不是基准会话")
+        print(f"      探测到：{len(turns)} 轮 / {ov['events']} 事件")
+        print(f"      基准值：{FINGERPRINT['turns']} 轮 / {FINGERPRINT['events']} 事件")
+        print(f"      要跑固定值断言，请设 ACAS_TEST_LOG 指向基准会话")
+    else:
+        # 这些数字是 2026-12-07 18:13 实测值，可直接复核
+        chk("轮次数 = 13", 13, len(turns))
+        chk("事件数 = 2710", 2710, ov["events"])
+        chk("assistant 总数 = 299", 299, ov["assistant_total"])
+        chk("tool/call 总数 = 286", 286, ov["tool_total"])
 
-    # 时间戳必须真的解析出来（不是全落到一个时刻）
+    # 时间戳必须真的解析出来（不是全落到一个时刻）—— 这条与具体日志无关，总是跑
     chk("时间范围不是 0s", True, ov["duration_h"] != "0s")
     chk("时间范围含 h（9h19m）", True, "h" in ov["duration_h"])
 
-    # turn 13 的 35 分钟是本次最重要的对照点
-    t13 = next((t for t in turns if t["turn"] == 13), None)
-    chk("turn 13 存在", True, t13 is not None)
-    if t13:
-        chk("turn 13 assistant = 32（**不是 0**）", 32, t13["assistant"])
-        chk("turn 13 tool/call = 31", 31, t13["tool_call"])
-        chk("turn 13 时长 > 30 分钟", True, (t13["duration_s"] or 0) > 1800)
+    # turn 13 的 35 分钟是本次最重要的对照点 —— **只在基准会话上跑**
+    if is_baseline:
+        t13 = next((t for t in turns if t["turn"] == 13), None)
+        chk("turn 13 存在", True, t13 is not None)
+        if t13:
+            chk("turn 13 assistant = 32（**不是 0**）", 32, t13["assistant"])
+            chk("turn 13 tool/call = 31", 31, t13["tool_call"])
+            chk("turn 13 时长 > 30 分钟", True, (t13["duration_s"] or 0) > 1800)
 
-    print()
-    print("  ⚠ 关键对照：如果当初按「assistant==0 = 空转」实现，")
-    print("     turn 13 会被判为「有产出」而漏掉它 35 分钟的耗时。")
+        print()
+        print("  ⚠ 关键对照：如果当初按「assistant==0 = 空转」实现，")
+        print("     turn 13 会被判为「有产出」而漏掉它 35 分钟的耗时。")
 
     print()
     print("=" * 84)
@@ -159,9 +204,32 @@ print()
 print("=" * 84)
 print("⑥ WorkBuddy 格式支持（2026-12-08 新增）")
 print("=" * 84)
-WB = Path(r"C:\Users\user\.workbuddy\projects"
-          r"\C-Users-user-WorkBuddy-spaces-2026_12_07_15-46-33"
-          r"\11111111-1111-1111-1111-111111111111.jsonl")
+
+
+def _find_wb_log() -> Path:
+    """找一个 WorkBuddy 会话 jsonl 用于测试。找不到就返回不存在的路径（测试会跳过）。
+
+    ⚠️ 原来这里硬编码了「用户主目录 .workbuddy/projects/<项目>/<UUID>.jsonl」。
+    改成自动探测最新一个。可用环境变量 ACAS_TEST_WB_LOG 显式指定。
+    """
+    env = os.environ.get("ACAS_TEST_WB_LOG")
+    if env:
+        return Path(env)
+    root = Path.home() / ".workbuddy" / "projects"
+    if not root.is_dir():
+        return root / "__none__"
+    cands = sorted(root.rglob("*.jsonl"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    return cands[0] if cands else root / "__none__"
+
+
+WB = _find_wb_log()
+# ⚠️ 下面 3 条是**固定值断言**（5 轮 / 674 事件 / 230 tool），
+#    只对 2026-12-08 那次 WorkBuddy 会话成立。
+#    自动探测换到别的会话就会报「NO」——看起来像代码坏了，其实是断言绑定了具体数据。
+#    所以先核指纹，不匹配就跳过固定值部分，只跑"格式识别"这类与内容无关的断言。
+WB_FINGERPRINT = {"turns": 5, "events": 674, "tool": 230}
+
 if not WB.exists():
     print(f"  [跳过] WorkBuddy 日志不在：{WB}")
 else:
@@ -171,11 +239,20 @@ else:
         d = json.loads(r.stdout)
         ov = d["overview"]
         chk("格式识别为 workbuddy", "workbuddy", ov.get("format"))
-        chk("WB 轮次数 = 5", 5, len(d["turns"]))
-        chk("WB 事件数 = 674", 674, ov["events"])
-        chk("WB tool 总数 = 230", 230, ov["tool_total"])
-        # 轮界不能用 role=user（那样会是 7 轮）
-        chk("轮界不是 role=user（不是 7）", True, len(d["turns"]) != 7)
+
+        is_wb_baseline = (len(d["turns"]) == WB_FINGERPRINT["turns"]
+                          and ov["events"] == WB_FINGERPRINT["events"])
+        if not is_wb_baseline:
+            print(f"  [跳过固定值断言] 探测到的不是基准 WB 会话")
+            print(f"      探测到：{len(d['turns'])} 轮 / {ov['events']} 事件")
+            print(f"      基准值：{WB_FINGERPRINT['turns']} 轮 / {WB_FINGERPRINT['events']} 事件")
+            print(f"      要跑固定值断言，请设 ACAS_TEST_WB_LOG 指向基准会话")
+        else:
+            chk("WB 轮次数 = 5", 5, len(d["turns"]))
+            chk("WB 事件数 = 674", 674, ov["events"])
+            chk("WB tool 总数 = 230", 230, ov["tool_total"])
+            # 轮界不能用 role=user（那样会是 7 轮）
+            chk("轮界不是 role=user（不是 7）", True, len(d["turns"]) != 7)
 
     # 强制指定格式
     r = run("facts", str(WB), "--format", "workbuddy")

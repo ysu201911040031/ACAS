@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
-"""验证循环检测在两个方向都对：
+r"""验证循环检测在两个方向都对：
   ① 能检出真重复（用全库数据，找 nanobot 命中那几个）
   ② 不误报（正常多步任务不报）
+
+⚠️ 2026-12-11 隐私修正：原来硬编码了盘符路径，改成从本文件位置推。
 """
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, r"H:\agent\ACAS\05-metrics\scripts")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from diagnose import (read_log, detect_format, normalize_workbuddy,  # noqa: E402
                       per_turn_facts, find_repeats)
 
 ROOTS = [Path.home() / ".dsh" / "sessions", Path.home() / ".workbuddy" / "projects"]
-OUT = Path(r"H:\agent\ACAS资料库\05-踩坑台账\_repeat_detect_check.md")
+# 输出落到临时目录，不写进资料库（原路径含盘符且指向本机资料库）
+OUT = Path(tempfile.gettempdir()) / "_repeat_detect_check.md"
 
 
 def collect(min_size=2000):

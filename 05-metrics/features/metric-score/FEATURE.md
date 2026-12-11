@@ -222,7 +222,7 @@ STATE_DEFAULT = _ROOT / "01-core" / "scripts" / "state.json"   # ACAS 自己的
 
 ```
 [错误] 找不到 ACAS 的 state 文件：
-        H:\agent\ACAS\01-core\scripts\state.json
+        <仓库根>/01-core/scripts/state.json
 
   这意味着：**ACAS 从未跑过真实任务**。
   ...
@@ -483,7 +483,7 @@ round 1..k
 ```
 $ python alpha_omega.py score
 [错误] 找不到 ACAS 的 state 文件：
-        H:\agent\ACAS\01-core\scripts\state.json
+        <仓库根>/01-core/scripts/state.json
 
   这意味着：**ACAS 从未跑过真实任务**。
   ...
