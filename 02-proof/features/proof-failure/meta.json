@@ -10,6 +10,6 @@
   "sources": [
     "failure-handling"
   ],
-  "lines": 23,
+  "lines": 142,
   "notes": "源文件是表格，自动摘要提取器跳过表格行导致摘要为空；此摘要为人工补写。"
 }
