@@ -97,7 +97,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `metric-score`　score 五信号评分　（381 行）
+- `metric-score`　score 五信号评分　（527 行）
   > A Formalization of Recursive Self-Optimizing Generative Systems 给的是：
 - `metric-real-data`　真实任务实测数据　（317 行）
   > 「20 步」不是硬阈值。

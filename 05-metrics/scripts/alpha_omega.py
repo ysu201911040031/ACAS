@@ -75,10 +75,27 @@ def node_signals(n: dict) -> dict:
     ws = n.get("ws_failures") or []
     skips = n.get("skipped") or []
 
-    # S1 一次过：有 accepted 的回收单，且没有 rework
+    # S1 一次过：可靠完成的回收单，且没有 rework
+    #
+    # ⚠️ 2026-12-11 修的一个真 bug（两个词表交集为空）：
+    #   receipt 命令允许的 status（orchestrate.py:2410）：
+    #       done / partial / blocked / failed
+    #   原来这里认的：
+    #       accepted / ok / pass
+    #   **交集为空** → S1 恒为 0，等于白白少 30 分，无论节点做得多完美。
+    #
+    #   根因：`accepted` 是**提案**（propose/adopt）的词（orchestrate.py:2903/2973），
+    #         被误抄到 receipt 判据里 —— 用错了对象。
+    #
+    #   修法选 B（改判据，不改 receipt 的词表）：
+    #       把 `done` 视为「可靠完成」。
+    #       理由：`done` 的语义就是「全做完」（orchestrate.py:2411），
+    #            且 partial/blocked/failed 都不该算「一次过」。
+    #       同时保留 accepted/ok/pass —— 兼容历史数据与将来可能的改名。
+    _S1_OK = ("done", "accepted", "ok", "pass")
     rework = int(n.get("receipt_repairs") or 0)
     accepted = bool(receipts) and any(
-        str(r.get("status") or "").lower() in ("accepted", "ok", "pass")
+        str(r.get("status") or "").lower() in _S1_OK
         for r in receipts
     )
     s1 = 1.0 if (accepted and rework == 0) else 0.0
