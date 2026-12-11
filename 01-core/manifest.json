@@ -61,7 +61,7 @@
     {
       "id": "ref-gotchas",
       "name": "踩坑记录",
-      "lines": 332,
+      "lines": 420,
       "summary": "2026-12-06 我删过 state.json，19 条结论台账全丢，还没备份。"
     },
     {

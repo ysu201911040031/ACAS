@@ -1051,6 +1051,31 @@ def cmd_work_init(a) -> int:
     root = ensure_workdir(a.node, Path(a.base) if a.base else None, quiet=True)
     print(f"OK  工作目录：{root}\n")
 
+    # ⚠️ 2026-12-11 修的一个真 bug：原来 `work-init` **不写 workdir**。
+    #
+    # 后果（实测）：只跑 work-init、没走到 contract-active 的节点，
+    #   state 里 `workdir` 恒为 None —— 即使目录和 415 个文件都在。
+    #   典型例子 `calib-flows-refactor`：磁盘 415 文件，state 里 workdir=None。
+    #
+    # 为什么以前没发现：`contract-active`（L1621）会写这个字段，
+    #   所以**走完契约的节点**是对的，只有「停在 draft」的才是空的。
+    #
+    # 注意：`work-init` **不创建节点**（节点由 `_node()` 在 contract-draft 时建），
+    #   所以这里只能**更新已存在的节点**；节点不存在就先记到一个 pending 键，
+    #   等 `_node()` 创建时再认领（见 _node 里的处理）。
+    d = jload(STATE, {"nodes": {}})
+    n = (d.get("nodes") or {}).get(a.node)
+    if n is not None:
+        if n.get("workdir") != str(root):
+            n["workdir"] = str(root)
+            jsave(STATE, d)
+    else:
+        # 节点还没建：记下来，等 contract-draft 建节点时填
+        pend = d.setdefault("_pending_workdir", {})
+        if pend.get(a.node) != str(root):
+            pend[a.node] = str(root)
+            jsave(STATE, d)
+
     filled = 0
     empty = []
     for name, spec in WORKDIRS.items():
@@ -1361,12 +1386,26 @@ def cmd_doctor(a) -> int:
 
 # ══════════════════════════════════════════════ 契约
 def _node(d: dict, name: str) -> dict:
-    return d.setdefault("nodes", {}).setdefault(name, {
+    n = d.setdefault("nodes", {}).setdefault(name, {
         "created_at": now(), "state": "draft", "version": 1,
         "allowed_paths": [], "done_when": [], "clauses": {},
         "rationale": "", "risks": "", "assumptions": [],
         "out_of_scope": [], "confirmed_at": None, "review_log": [],
     })
+    # ⚠️ 2026-12-11：认领 `work-init` 留下的 pending workdir。
+    #
+    # 时序问题：`work-init` 建目录时节点还不存在（节点由这里创建），
+    # 所以它只能把路径记到 `_pending_workdir[name]`，等这里认领。
+    #
+    # 不认领的后果：只跑过 work-init + contract-draft 的节点，workdir 仍是 None。
+    if not n.get("workdir"):
+        pend = (d.get("_pending_workdir") or {}).get(name)
+        if pend:
+            n["workdir"] = pend
+            d["_pending_workdir"].pop(name, None)
+            if not d["_pending_workdir"]:
+                d.pop("_pending_workdir", None)
+    return n
 
 
 def cmd_contract_draft(a) -> int:

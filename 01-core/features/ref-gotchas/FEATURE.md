@@ -330,3 +330,91 @@ def test_cross_module_enums():
 
 **这就是为什么修完必须写用例**，而不是「改完看着对就行」。
 
+---
+
+## 第八组：`workdir` 只在 `contract-active` 才写（2026-12-11 修）
+
+### 8.1 现象
+
+`calib-flows-refactor` 节点：
+- 磁盘上 `work/calib-flows-refactor` **415 个文件**
+- `state.json` 里 `workdir` = **`None`**、`claims`=0、`receipts`=0
+
+**「有产出，但台账空」—— 一度以为这个节点没干活。**
+
+### 8.2 根因：写点只有一个，且在「走完契约」之后
+
+```python
+# orchestrate.py 里 `workdir` 的写入点，全仓只有一处：
+L1621  n["workdir"] = str(root)      # 在 cmd_contract_active 里
+```
+
+**`cmd_work_init`（L1050–L1093）从头到尾没有写 `workdir`。**
+
+| 命令 | 写 workdir 吗 |
+|---|---|
+| `work-init` | ❌ **不写** |
+| `contract-active` | ✅ 写 |
+
+**后果**：只跑 `work-init`、停在 `draft` 的节点，`workdir` 永远是 `None` ——
+**即使目录和产物都在**。
+
+### 8.3 为什么一直没被发现
+
+**走完契约的节点字段是对的**（因为 `contract-active` 会补写）。
+只有「停在 draft」的才是空的 —— 而这类节点通常没人去查。
+
+**这是又一次「看起来没问题」**：`qss-cctabs-style` 是 active，`workdir` 正常；
+`calib-flows-refactor` 是 draft，`workdir` 空 —— **不并排比就看不出**。
+
+### 8.4 修法：两处配合（因为 `work-init` 时节点还不存在）
+
+**时序问题**：`work-init` 建目录时，节点还没被创建
+（节点由 `_node()` 在 `contract-draft` 时 `setdefault` 创建）。
+
+| 位置 | 改什么 |
+|---|---|
+| `cmd_work_init` | 节点存在 → 直接写；**不存在 → 记到 `_pending_workdir[name]`** |
+| `_node()` | 建节点时**认领** `_pending_workdir[name]`，认领后删掉该键 |
+
+```python
+# _node() 里加：
+if not n.get("workdir"):
+    pend = (d.get("_pending_workdir") or {}).get(name)
+    if pend:
+        n["workdir"] = pend
+        d["_pending_workdir"].pop(name, None)
+        if not d["_pending_workdir"]:
+            d.pop("_pending_workdir", None)
+```
+
+### 8.5 验证（两条路径都要测，只测一条不算）
+
+| 路径 | 场景 | 结果 |
+|---|---|---|
+| **A** | 节点**已存在**时跑 `work-init` | ✅ 直接改写 `workdir`，**不产生 pending** |
+| **B** | 节点**不存在**时跑 `work-init` | ✅ 记 pending → `contract-draft` 认领 → **pending 清干净** |
+
+**测试方法**：全程用 `--base` 指向临时目录，**测完无条件从备份还原 `state.json`**，
+两次 md5 都与测试前一致（`34860d7a56f4`）。
+
+**为什么不"顺手"改真实节点**：`calib-flows-refactor` 的 `workdir` 现在仍是 `None` ——
+**补它等于事后篡改台账**，宁可留着这个空值当证据。
+
+### 8.6 正例
+
+**凡「某字段只在流程后半段才写」的设计，都要问一句：**
+> **如果流程停在前半段，这个字段是空的对不对？下游读它的人知道吗？**
+
+这里下游（`claim` 的 `ev_root`）是知道并做了兜底的：
+
+```python
+L403:  _wd = n.get("workdir")
+L407:  ev_root = _workdir(a.node, Path.cwd())  # 还没 active，自己拼
+```
+
+**所以这个 bug 不致命**（证据仍能落盘），但**会让人误判「节点没干活」** ——
+而 Ω 的 `has_data` 判据恰好不看 `workdir`，所以没影响打分。
+
+**这算运气，不算设计。**
+
