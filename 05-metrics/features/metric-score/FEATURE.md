@@ -108,6 +108,69 @@ accepted = any(str(r.get("status") or "").lower()
 
 ---
 
+## 🔴 S3 也是死分 —— 同一个病，但更隐蔽（2026-12-11 修）
+
+修完 S1 后我做了**全仓枚举审计**，发现 S3 也是同一个病。
+
+### 症状
+
+S3（越界，权 **−25 分**）**永远为 0** ——
+即使真的越界了也不扣分。
+
+### 根因：三处对不上
+
+**生产方**（`orchestrate.py:2262-2263`）：
+
+```python
+fail.append({"at": now(), "kind": "out-of-scope", "files": outside[:10]})
+```
+
+**消费方**（`alpha_omega` 修前）：
+
+```python
+s3 = sum(1 for x in ws
+         if any(k in json.dumps(x, ensure_ascii=False)
+                for k in ("越界", "out_of_scope", "allowed_paths")))
+```
+
+| 判据假设 | 实际情况 |
+|---|---|
+| 有 `reason` 字段 | **没有**，实际叫 `kind` |
+| 值是 `out_of_scope`（下划线）| 实际是 `out-of-scope`（**连字符**）|
+| 或有「越界」/ `allowed_paths` | 序列化后都没有 |
+
+### 为什么 S3 比 S1 更隐蔽
+
+| | S1 | S3 |
+|---|---|---|
+| 错误性质 | **词不一致**（两套词摆在一起能看出）| **字段名 + 连接符都错** |
+| 读消费方代码 | 能看到 `accepted/ok/pass` 很奇怪 | **完全看不出问题** |
+| 怎么发现 | 对比 `state.json` 里的实际值 | **必须去看生产方 `append` 了什么** |
+
+### 修法
+
+```python
+_S3_MARKS = ("out-of-scope", "out_of_scope", "越界", "allowed_paths")
+```
+
+把生产方**实际写的** `kind` 值加进来，保留旧词做兼容。
+
+### 验证（6 条用例全过）
+
+| 场景 | 修前 | 修后 | 期望 |
+|---|---:|---:|---:|
+| **生产方真实结构**（`kind: out-of-scope`）| **0** | **1** | 1 |
+| 两条越界 | 0 | 2 | 2 |
+| 无 ws_failures | 0 | 0 | 0 |
+| 非越界失败（`build-failed`）| 0 | 0 | 0 |
+| 旧的 `reason: 越界` 写法 | 1 | 1 | 1 |
+| 旧的 `kind: out_of_scope` | 1 | 1 | 1 |
+
+**核心一条**：生产方真实结构 **修前 0 → 修后 1**。这就是修的价值。
+
+
+---
+
 ## ⚠️ 前置事实：ACAS 的真实运行进度（2026-12-11 实测）
 
 ### 现在能算分了吗 —— 还不能，但性质变了

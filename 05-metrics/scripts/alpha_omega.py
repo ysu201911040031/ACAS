@@ -105,10 +105,26 @@ def node_signals(n: dict) -> dict:
              if any(k in str(x.get("action") or "").lower()
                     for k in ("reject", "rework", "pushback", "顶回")))
 
-    # S3 越界：ws_failures 里 reason 含越界的
+    # S3 越界：ws_failures 里含越界记录的条数
+    #
+    # ⚠️ 2026-12-11 修的第二个同型 bug（词表对不上）：
+    #   生产方（orchestrate.py:2261-2263）写的是：
+    #       fail.append({"at": ..., "kind": "out-of-scope", "files": [...]})
+    #   原来这里认的：
+    #       "越界" / "out_of_scope" / "allowed_paths"
+    #
+    #   **两个都对不上**：
+    #     · 生产方用连字符 `out-of-scope`，这里用下划线 `out_of_scope`
+    #     · 生产方**没有 `reason` 字段**，这里假设有
+    #     · `json.dumps(x)` 里既无「越界」也无 `allowed_paths`
+    #
+    #   → S3 恒为 0，和 S1 是同一个病。
+    #
+    #   修法：把生产方实际写的 `kind` 值加进来，保留原来的词做兼容。
+    _S3_MARKS = ("out-of-scope", "out_of_scope", "越界", "allowed_paths")
     s3 = sum(1 for x in ws
              if any(k in json.dumps(x, ensure_ascii=False)
-                    for k in ("越界", "out_of_scope", "allowed_paths")))
+                    for k in _S3_MARKS))
 
     # S4 返工轮次
     s4 = rework
