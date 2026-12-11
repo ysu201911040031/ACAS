@@ -91,10 +91,12 @@ ACAS/
 ## 验证
 
 ```bash
-python check_structure.py
+python check_structure.py     # 结构：有没有、对不对
+python check_quality.py       # 质量：是不是空壳
+python check_pluggable.py     # 可插拔：卸掉一个还行不行
 ```
 
-五查：
+### `check_structure.py` 五查（结构）
 
 | # | 查什么 | 防什么 |
 |---|---|---|
@@ -104,7 +106,39 @@ python check_structure.py
 | ④ | 路由表里的 id 真实存在 | 写错 id 找不到 |
 | ⑤ | 每个 `FEATURE.md` ≥10 行 | 上次那种 3 行空壳 |
 
-**当前：包 6 / 总管 6 / 功能 30 / FAIL 0 / WARN 0**
+**当前：包 6 / 总管 6 / 功能 32 / FAIL 0 / WARN 0**
+
+### `check_quality.py` 七项打分（质量，零 token）
+
+**结构检查只能防「3 行空壳」。20 行但只有一张表格的，它抓不到。**
+
+| # | 判据 | 对应哪条规则 |
+|---:|---|---|
+| 1 | 有反例 / 踩坑 | 铁律 §9「写正例，不只写禁令」的反面 |
+| 2 | 有「怎么验」 | `02-proof`「缺证据算未完成」 |
+| 3 | 有证据分级 A/B/C/D | 全库证据制度 |
+| 4 | 有正例 | 铁律 §9 正例 |
+| 5 | 有边界 / 代价 | `ref-gotchas` 第 4 条「判据要可证伪」 |
+| 6 | 行数 < 500 | `check_structure` 的拆分判据 |
+| 7 | `meta.json` 摘要 ≥3 条 | `check_structure` 硬要求 |
+
+```bash
+python check_quality.py              # 全部打分，exit=4 表示有低于 60 的
+python check_quality.py --low 80     # 换阈值
+python check_quality.py --json       # 机器可读
+```
+
+**当前（2026-12-11 实测）：32 个功能 / 最高 100 / 最低 14 / 平均 61.1 / 低于 60 的 19 个**
+
+**⚠️ 已知局限（必须说清）**：
+
+- **行数与分数相关系数 = 0.561（中度相关）** —— 部分分数靠长度撑起来，不纯是质量
+- 「行数 < 100 且 ≥86 分」的**一个都没有** —— 短文件天然难拿高分
+
+> **所以它适合「找空壳」，不适合「排名」。**
+>
+> 已验证：最低分的 `03-scope/limit-two-strikes`（20 行 / 14 分）实测只有
+> **一张 3 行表格 + 一句理由** —— 判据抓对了。
 
 ---
 
