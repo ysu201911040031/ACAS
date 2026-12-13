@@ -84,3 +84,116 @@ python scripts/orchestrate.py contract-reject <节点> \
 **退出码全表（0~9）见 `commands.md`（SKILL.md 索引「命令速查」）。**
 最要紧的一条：**`exit=4` 是「状态机非法迁移」这类真错，`exit=5` 是「形式不合规」不算失败。**
 
+---
+
+## 怎么验：六条断言，全部实测 6/6
+
+```bash
+# 前四条测自批三闸门（每条都必须 exit=9）
+orchestrate.py contract-active N --by-agent T --risk k --revert v      # 缺 why   → 9
+orchestrate.py contract-active N --by-agent T --why w --revert v       # 缺 risk  → 9
+orchestrate.py contract-active N --by-agent T --why w --risk k         # 缺 revert→ 9
+orchestrate.py contract-active N --by-agent T --why w --risk k --revert "删临时"  # 齐 → 0
+
+# 第五六条测驳回语义
+orchestrate.py contract-reject N --why "P0: 漏了 .h 声明|P1: 判据不可证伪"  # → 0
+# 然后看 state：**应该是 draft，不是 rejected**
+python -c "import json;print(json.load(open('01-core/scripts/state.json'))['nodes']['N']['state'])"
+```
+
+**实测结果（2026-12-14，6/6）**：
+
+| # | 断言 | 实测 |
+|---:|---|---:|
+| ① | 缺 `--why` | **9** ✅ |
+| ② | 缺 `--risk` | **9** ✅ |
+| ③ | 缺 `--revert` | **9** ✅ |
+| ④ | 三个齐 | **0** ✅ |
+| ⑤ | `contract-reject` | **0** ✅ |
+| ⑥ | 驳回后 `state` | **`draft`** ✅ |
+
+**关键判据**：驳回后是 **`draft`**，**不是 `rejected`** ——
+`rejected` 只是"能被驳回的状态"集合里的一个成员（`REJECTABLE`），
+不是驳回的落点。见下反例 1。
+
+**证据等级**：**A（实测）** —— 六条全部在本机临时节点上跑过，state 已还原。
+
+---
+
+## 反例：我在这页上写错过一条
+
+### 反例 1 · 我以为驳回后进 `rejected`，实际是回到 `draft`
+
+我写测试时断言「驳回后 `state == "rejected"`」，**实测是 `draft`，断言失败**。
+
+**查源码才明白**（`orchestrate.py:3040` docstring 原文）：
+
+> **驳回**契约草案，**退回 draft**。这是一条正常流转路径，不是错误。
+
+而 `rejected` 出现在 `L3073` 的 `REJECTABLE = {"draft", "review", "rejected"}`
+—— **它是"允许被驳回的状态"集合，不是驳回的落点。**
+
+```python
+REJECTABLE = {"draft", "review", "rejected"}   # L3073
+```
+
+> **教训**：`rejected` 这个词在两个地方出现（集合成员 vs 落点），
+> 我**看到词就以为是落点**，没读 docstring。
+> 这和「把字段名当行为」是同一类 —— **名字不等于语义。**
+
+**证据等级**：**A（实测）** —— 断言先失败（`实际=draft`），读源码后确认设计如此，改断言通过。
+
+### 反例 2 · 第一版 `REJECTABLE` 判断写反了
+
+源码 `L3070-3072` 留着一条自述：
+
+> 踩过的坑：第一版用 `"draft" not in VALID[cur]` 判断，
+> 而 `VALID["draft"] = {review, rejected}` 里没有 draft 自身，
+> 导致 **"draft 不能驳回"** —— 逻辑反了。
+
+> **这条值得留着**：它说明"用状态机的迁移表去判'能不能做某动作'"是错的方向 ——
+> 迁移表描述的是**下一步去哪**，不是**这个动作允不允许**。两件事不能混用一张表。
+
+**证据等级**：**A（实测）** —— 注释就在 `orchestrate.py:3070-3072`。
+
+---
+
+## 边界：什么时候该驳回、什么时候该改
+
+| 情况 | 该驳回吗 | 为什么 |
+|---|---|---|
+| 机器筛出形式问题（缺 done_when / 没三档）| ❌ **先改**，别驳回 | `contract-review` 已经给出改法，改完再交 |
+| **判据不可证伪**（"应该没问题"这种）| ✅ **驳回** | 这是内容问题，机器筛不出来 |
+| **路径漏了**（缺 `.h`、缺构造函数引用）| ✅ **驳回** | 起草方该自己交代，不是审方代补 |
+| 状态已经是 `active` | ❌ **不能驳回** | `exit=4`，要改走 `contract-draft --force` |
+
+**代价（必须承认）**：
+- 「驳回 3 次会提示」是**软提示**，不阻止继续驳回 ——
+  也没有记录"这是第几次驳回"的独立字段。
+- **`--revert` 只验"非空"，不验"内容对不对"** ——
+  写「删掉就行」也能过，虽然实际可能改不回来。
+- **自批没有次数上限**（2026-12-06 二次修订去掉了 ≤3 次限制），
+  所以一个人可以无限次给自己批 —— 靠的是事后可查，不是事前拦。
+
+---
+
+## 正例：应该这样写
+
+```bash
+# ✓ 自批必须三样齐全，且 --revert 要写具体动作（不是"可以改回来"）
+orchestrate.py contract-active N --by-agent executor \
+    --why "本轮无用户派单，按节点契约自主执行" \
+    --risk "改动 3 个源码文件，若口径错需重测" \
+    --revert "git reset --hard <基点 sha>：${BASE}"
+
+# ✓ 驳回要写清 P0/P1，并指明改什么（不是"再改改"）
+orchestrate.py contract-reject N \
+    --why "P0: allowed_paths 漏了 CommunicateCtrlForm.h|P1: 判据 2 不可证伪（'界面正常'没法验）"
+
+# ✓ 驳回后确认回到 draft，可以继续改
+orchestrate.py contract-show N | head -1    # 期望 state=draft
+```
+
+**关键**：**`--revert` 写的是"具体命令 + 具体基点"，不是"可以回退"** ——
+写不出具体命令，说明这一步可能真的不可逆，那就不该自批。
+
