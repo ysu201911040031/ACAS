@@ -199,7 +199,7 @@ workspace-check  读 allowed_paths → 越界就 exit=8
 ## 预算超限 → **不许再派活**，要求交答案
 
 ```bash
-orchestrate.py dispatch-note <节点>    # 预算超限时 exit=10
+orchestrate.py dispatch-note <节点>    # 预算超限时 exit=6
 ```
 
 **依据 CrewAI `agent_executor.py` 的做法**：`max_iter` 超限时**强制要答案**而不是报错。
@@ -209,6 +209,15 @@ orchestrate.py dispatch-note <节点>    # 预算超限时 exit=10
 超限时的提示：
 > **不要再派新活，直接交回收单**（`receipt`）。
 > 把没做完的写进 `not_done`，下一轮再继续 —— 这样已有成果不丢。
+
+> ⚠️ **返回码是 6，不是 10**（2026-12-14 实测更正）。
+> 本页原先写 `exit=10`，那是**旧设计**（`orchestrate.py:3211` 注释原文：
+> 「原来是"预算 → 层数 → owner"，后果是**预算超的节点报 10（预算问题）**，而不是 6（根本不该派）。
+> 两个都对，但**顺序应该反过来**：先判"该不该派"，再说"为什么不该"」）。
+> 现在预算超限走的是 `derive_owner` → `human` → `exit=6`。
+>
+> **实测**：`turn=99`（远超 15）时 `dispatch-note` 返回 **6**，
+> 且 stderr 含「**预算已超**」字样。
 
 ---
 
@@ -223,4 +232,122 @@ orchestrate.py dispatch-note <节点>    # 预算超限时 exit=10
 | **预算超限收口** | 超限时 `dispatch-note` 返回 `exit=6`，提示**交回收单而不是报错**（抄 CrewAI `max_iter` 的做法，保住已有成果）| 同上 |
 | **派单长度闸门** | 路径 >80 或总长 >12000 字符 → 拒绝。实测派单几乎恒定 1831 起，**不复制契约内容** | 同上 |
 | **提案闭环** | `open` 提案算 `human`（等采纳）；`adopt --reject` 是它的出口，不写理由会被拒 | 同上 |
+
+---
+
+## 怎么验：四个熔断各一条，返回码必须对得上
+
+```bash
+# ① 证据完整落盘（不截断）
+orchestrate.py claim N --text "某结论" --verify "echo hello" --expect "hello"
+ls 03-记录/evidence/                    # 期望有 NNN.txt，内容完整
+python -c "import json;d=json.load(open('01-core/scripts/state.json'));\
+print(d['nodes']['N']['claims'][-1]['evidence_sha256'][:16])"   # 只存引用+hash
+
+# ② 重复结论 → exit=2
+orchestrate.py claim N --text "同一句话" --verify "echo a" --expect "a"
+orchestrate.py claim N --text "同一句话" --verify "echo a" --expect "a"   # 期望 2
+
+# ③ 同一命令反复 → exit=2（第 3 次）
+#   同一条 --verify 跑过 2 次后，第 3 次拒
+orchestrate.py claim N --text "x" --verify "echo same" --expect "same"    # 1st → 0
+orchestrate.py claim N --text "y" --verify "echo same" --expect "same"    # 2nd → 2
+orchestrate.py claim N --text "z" --verify "echo same" --expect "same"    # 3rd → 2
+
+# ④ 预算超限 → dispatch-note exit=6
+#   把 budget.turns 设到 99，再派单
+orchestrate.py dispatch-note N          # 期望 6，stderr 含「预算已超」
+```
+
+**实测结果（2026-12-14）**：
+
+| 断言 | 实测 |
+|---|---:|
+| 预算超限 → `dispatch-note` | **6**（含「预算已超」）✅ |
+| 重复结论 → `claim` | **2** ✅ |
+| 同一命令第 3 次 → `claim` | **2** ✅ |
+
+**证据等级**：
+- **A（实测）**：上表三个返回码都是本机实跑，state 已还原
+- **A（实测）**：证据落盘实现 —— `orchestrate.py:411` 算 sha256、
+  `L423` 写 `# sha256：{digest}`、`L452` 存 `evidence_sha256`
+
+---
+
+## 反例：这一页原先写错过一个返回码
+
+### 反例 1 · `exit=10` vs `exit=6`（本页 2026-12-14 修）
+
+原文档本章节写「预算超限时 `exit=10`」，
+但**同一页的汇总表（L223）写的是 `exit=6`** —— **自相矛盾**。
+
+**实测确认是 6。** 根因在 `orchestrate.py:3211` 的注释里：
+
+> 原来是"预算 → 层数 → owner"，后果是**预算超的节点报 10（预算问题）**，
+> 而不是 6（根本不该派）。两个都对，但**顺序应该反过来**。
+
+**现在走的是「先判该不该派」**——预算超 → `derive_owner` 返回 `human`
+→ `dispatch-note` 统一 `exit=6`。
+
+> **教训**：同一份文档里两个地方写同一个值，**冲突时必有一处过期**。
+> 这次是"正文写 10、表里写 6"，而**表更新了、正文没跟上**。
+
+**证据等级**：**A（实测）** —— 实跑 `turn=99` 得 6，且源码注释解释了为什么曾有过 10。
+
+### 反例 2 · 预算闸门「装了但没接线」（2026-12-07）
+
+本页 L369 记着：
+
+> 上轮工具调用 **294 次**，budget 一次没查 —— **上限从没生效**。
+
+> **这条和 `limit-budget` 是同一件事的两面**：
+> 机制存在（`budget` 命令能跑），但**没人调用它**，所以上限等于不存在。
+> 修法不是加机制，是**改成自动记账**（`claim`/`receipt` 各 +1）。
+
+**证据等级**：**B（强推断）** —— 数字来自当时的诊断，
+**原始日志本机已不存在**，无法重跑复核。
+
+---
+
+## 边界：四个熔断什么时候不该生效
+
+| 熔断 | 不该生效的情况 | 为什么 |
+|---|---|---|
+| **重复结论** | 同一句话在**不同节点**登记 | hash 应该是按节点算的；跨节点是两件事 |
+| **同一命令反复** | 命令**确实需要重跑**（如 `git status`） | 有 `--recheck` 显式放行 |
+| **派单长度** | 契约本身就很长（>80 路径） | 那是契约该拆，不是派单该缩 |
+| **预算超限** | **turn 数被手动改小**了 | 改小是人的错，不是执行的错 |
+
+**代价（必须承认）**：
+- **重复结论的判据是"归一化后 hash"**（去空白 + 去标点）——
+  所以「改个空格」「加句号」都算重复，但**换个词就不算**，
+  实质重复但措辞不同的话**能绕过去**
+- **同一命令熔断只看 `--verify` 的 hash**，不看 `--text` ——
+  所以「同一条命令配不同结论」第 3 次也会被拒，
+  虽然那可能是**合理的复用**
+- **证据落盘会占磁盘** —— 每条 claim 一份完整输出，
+  长日志的 claim 会很大（且被拒的也落盘）
+
+---
+
+## 正例：四个熔断各写一次
+
+```bash
+# ✓ 证据要能重跑，且输出可判
+orchestrate.py claim N \
+    --text "someHandler 全仓 3 处命中" \
+    --verify "git grep -n someHandler -- '*.cpp'" \
+    --expect "CalibrationApi.cpp:58"
+
+# ✓ 确需重跑同一命令时，显式 --recheck（不是偷偷换 --text 绕）
+orchestrate.py claim N --text "复查：仍是 3 处" \
+    --verify "git grep -n someHandler -- '*.cpp'" --expect "CalibrationApi.cpp:58" \
+    --recheck
+
+# ✓ 预算快超时主动降级，别等 dispatch-note 拒
+orchestrate.py budget N              # 若 13/15，改为拆小或 skip
+```
+
+**关键**：**`--recheck` 是"我知道在重跑"的显式声明** ——
+用它比换措辞绕过熔断诚实得多，也留下了可查的痕迹。
 
