@@ -217,6 +217,53 @@ def run_cmd_and_capture(cmd: str, cwd: str | None = None,
 ATTEMPT_ACTIVE = ("active",)
 
 
+class _state_lock:
+    """账本互斥锁（与 jsave 共用同一个 .lock 文件）。
+
+    为什么需要独立的上下文管理器：
+      jsave 内部的锁只保护"写"这一步，保护不了"读 + 判断 + 写"整段。
+      而 attempt-start / receipt 这类"先查再写"的命令，必须整段互斥，
+      否则两个进程都读到"没有冲突"，然后各写各的。
+    """
+
+    def __init__(self, timeout: float | None = None):
+        self.path = STATE.with_suffix(STATE.suffix + ".lock")
+        self.timeout = float(timeout if timeout is not None
+                             else os.environ.get("ACAS_LOCK_TIMEOUT", "20"))
+        self._fd = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.time() + self.timeout
+        while time.time() < deadline:
+            try:
+                self._fd = os.open(str(self.path),
+                                   os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self._fd, ("%d %s\n" % (os.getpid(),
+                                                  datetime.now().strftime("%Y-%m-%d %H:%M:%S"))).encode())
+                os.close(self._fd)
+                self._fd = True
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > 120:
+                        self.path.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                time.sleep(0.02)
+        raise SystemExit(
+            "✗ 账本被占用超过 %.0f 秒，放弃。\n  锁文件：%s\n"
+            "  确认没有别的进程在跑就删掉它。" % (self.timeout, self.path))
+
+    def __exit__(self, *exc):
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
 def _attempts_of(n: dict) -> list:
     return n.setdefault("attempts", [])
 
@@ -241,7 +288,21 @@ def _active_attempt(n: dict) -> dict | None:
 
 
 def cmd_attempt_start(a) -> int:
-    """领取一次执行权。同一节点同时只能有一个 active 尝试。"""
+    """领取一次执行权。同一节点同时只能有一个 active 尝试。
+
+    ⚠️ 整段持锁（2026-12-15 自测发现的关键漏洞）。
+    实测：三个进程先各自 jload、再同时判断、再 jsave，
+    结果**三条 attempt 全部 active** —— 「争领只有一个授权」是假的，
+    只在"写入恰好错开"时成立（那靠运气，不靠设计）。
+
+    修法：把「读 → 判断 → 写」整段放进同一把锁。
+    锁是 jsave 用的那把（p.lock），所以两处不会互相插队。
+    """
+    with _state_lock():
+        return _attempt_start_locked(a)
+
+
+def _attempt_start_locked(a) -> int:
     d = jload(STATE, {"nodes": {}})
     n = _node(d, a.node)
 
@@ -274,7 +335,9 @@ def cmd_attempt_start(a) -> int:
         rec["lease_until"] = ""
 
     _attempts_of(n).append(rec)
-    jsave(STATE, d)
+    # 已经持有 _state_lock，必须调不加锁的版本 —— 否则自己锁死自己
+    # （2026-12-15 实测：jsave 内部再拿同一把锁 → 卡 20 秒后放弃）
+    _jsave_locked(STATE, d)
     print(f"OK  已领取执行权")
     print(f"    attempt_id : {aid}")
     print(f"    gen        : {gen}")
