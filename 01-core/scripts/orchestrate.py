@@ -881,18 +881,34 @@ def now() -> str:
 #   这把「静默丢数据」变成「明确报错」，是性价比最高的一步。
 #   后续若要真正的整段事务，用 ledger.transaction()（已实现并自测通过）。
 _LOADED_VER: dict[str, int] = {}
-_LOADED_BASE: dict[str, dict] = {}      # jload 时的快照，用于三方合并
+_LOADED_BASE: dict[str, dict] = {}      # jload 时的快照（按路径，兜底用）
+_LOADED_BY_ID: dict[int, tuple] = {}    # jload 时的快照（按对象身份，更准）
 
 
 def _merge3(base: dict, disk: dict, mine: dict, conflicts: list, path: str = "") -> dict:
     """三方合并（base=读到时的，disk=盘上现在的，mine=我要写的）。
 
-    规则（从保守到激进）：
-      · 只在 disk 有、base 没有 → 取 disk（别人新增的）
-      · 只在 mine 有、base 没有 → 取 mine（我新增的）
-      · disk 和 mine 都有、base 没有（都新增了）：
-          dict → 递归；list → 拼接去重；标量 → 记冲突，取 mine
-      · base 有、改了某一方 → 取改过的那一方；两边都改且不同 → 记冲突，取 mine
+    ⚠️ 这个函数的第一版有严重 bug（2026-12-15 研究员复核发现，我复现确认）：
+        · 基线 x=0、盘上 x=1、**我根本没改过 x** → 合并结果 x=0
+          **没改这个字段的人撤销了别人已完成的修改，而且不报冲突**
+        · 两边都删了 x → 合并结果 x=0（复活已删字段）
+        · 盘上把列表清空、我没动 → 合并结果又变回 [1]（复活已清空内容）
+
+       根因：判断"谁改过"时用的是"值不同就当我改过"，
+       而 mine 保留着 base 的旧值（没改），所以永远被判成"我改过"。
+
+    正确规则（按"谁改动了 base"分三种，不是按"两边值是否不同"）：
+        mine_changed = (mine 的值 != base 的值) 或 (key 在 mine 不在 base)
+        disk_changed = (disk 的值 != base 的值) 或 (key 在 disk 不在 base)
+
+        只有 disk 改  → 取 disk      （我没动，尊重别人）
+        只有 mine 改  → 取 mine      （别人没动，用我的）
+        两边都改：
+            dict → 递归
+            list → 拼接去重（都改的场景下保守合并）
+            标量且值不同 → 记冲突，取 mine
+        两边都没改 → 取 base（等价于取 mine，因为一样）
+        两边都删了 → 不放进 out（真的删除）
     """
     out = {}
     keys = set(base) | set(disk) | set(mine)
@@ -900,18 +916,39 @@ def _merge3(base: dict, disk: dict, mine: dict, conflicts: list, path: str = "")
         if k == "_version":
             continue
         in_b, in_d, in_m = k in base, k in disk, k in mine
-        vb, vd, vm = base.get(k), disk.get(k), mine.get(k)
+        vb = base.get(k)
+        vd = disk.get(k)
+        vm = mine.get(k)
         here = "%s.%s" % (path, k) if path else k
 
-        if in_m and not in_d:
-            out[k] = vm                      # 只有我有（别人删了？保守保留）
-        elif in_d and not in_m:
-            out[k] = vd                      # 只有盘上有（别人新增）
-        else:
-            # 两边都有
+        mine_changed = (in_m != in_b) or (in_m and in_b and vm != vb)
+        disk_changed = (in_d != in_b) or (in_d and in_b and vd != vb)
+
+        # 两边都删了 → 真的删
+        if not in_d and not in_m:
+            continue
+
+        # 只有一边改
+        if disk_changed and not mine_changed:
+            if in_d:
+                out[k] = vd
+            continue
+        if mine_changed and not disk_changed:
+            if in_m:
+                out[k] = vm
+            continue
+        # 两边都没改（值等于 base）
+        if not disk_changed and not mine_changed:
+            if in_m:
+                out[k] = vm
+            elif in_d:
+                out[k] = vd
+            continue
+
+        # 两边都改了
+        if in_d and in_m:
             if isinstance(vd, dict) and isinstance(vm, dict):
-                out[k] = _merge3(vb if isinstance(vb, dict) else {},
-                                 vd, vm, conflicts, here)
+                out[k] = _merge3(vb if isinstance(vb, dict) else {}, vd, vm, conflicts, here)
             elif isinstance(vd, list) and isinstance(vm, list):
                 merged = list(vd)
                 for item in vm:
@@ -919,11 +956,16 @@ def _merge3(base: dict, disk: dict, mine: dict, conflicts: list, path: str = "")
                         merged.append(item)
                 out[k] = merged
             else:
-                if vb is not None and vd != vb and vm != vb and vd != vm:
+                if vd != vm:
                     conflicts.append(here)
-                out[k] = vm                  # 后写者（我）优先
+                    out[k] = vm        # 后写者优先，但已记冲突
+                else:
+                    out[k] = vm
+        elif in_d:
+            out[k] = vd                # 我这边删了并按"改过"处理？保守取 disk
+        else:
+            out[k] = vm
     return out
-
 
 def _ver_of(d: dict) -> int:
     return int(d.get("_version") or 0) if isinstance(d, dict) else 0
@@ -952,7 +994,22 @@ def jload(p: Path, default: dict) -> dict:
         return default
     try:
         _got = json.loads(p.read_text(encoding="utf-8"))
-        _LOADED_VER[str(p)] = _ver_of(_got)
+        _v = _ver_of(_got)
+        _LOADED_VER[str(p)] = _v
+        # 按**对象身份**记快照，不只按路径。
+        #
+        # 踩过的坑（研究员 2026-12-15 复核）：
+        #   原来只按路径记。于是一次命令里 jload 两次（拿到两个不同对象），
+        #   第一次那个旧对象的"读取版本"被第二次覆盖 ——
+        #   之后用旧对象 jsave 时，版本比对用的是第二次的版本，判断错位，
+        #   结果「已经保存的新字段被静默丢掉」。
+        #
+        # 现在同时按 id(对象) 记。jsave 时优先按对象找，找不到再退回按路径
+        # （兼容"读之后 copy 过"的调用）。
+        try:
+            _LOADED_BY_ID[id(_got)] = (str(p), _v, json.loads(json.dumps(_got)))
+        except Exception:
+            pass
         _LOADED_BASE[str(p)] = json.loads(json.dumps(_got))
         return _got
     except (json.JSONDecodeError, OSError) as exc:
@@ -1078,10 +1135,15 @@ def _jsave_locked(p: Path, d: dict) -> None:
         except (json.JSONDecodeError, OSError):
             _disk_doc = {}
             _disk_ver = -1
-    _my_ver = _LOADED_VER.get(str(p))
+    # 优先按对象身份找"我读的是哪一版"，找不到才退回按路径
+    _ent = _LOADED_BY_ID.get(id(d))
+    if _ent and _ent[0] == str(p):
+        _my_ver, _base = _ent[1], _ent[2]
+    else:
+        _my_ver = _LOADED_VER.get(str(p))
+        _base = _LOADED_BASE.get(str(p)) or {}
 
     if _disk_ver >= 0 and _my_ver is not None and _disk_ver != _my_ver and _disk_doc:
-        _base = _LOADED_BASE.get(str(p)) or {}
         _conflicts = []
         d = _merge3(_base, _disk_doc, d, _conflicts)
         if _conflicts:
@@ -1458,6 +1520,14 @@ def cmd_work_init(a) -> int:
     # 为什么不能等到写 workdir 那一步（原 1079 行）：
     #   ensure_workdir 会 root.mkdir() 并写 README —— 那时已经**在错误位置建了目录**。
     #   先建后拒，等于"拒绝了一个已经发生的副作用"。
+    # 整段持锁（2026-12-15 自测 + 研究员复核共同确认的必要性）
+    # work-init 是「读 state → 判断绑定 → 建目录 → 写 state」，
+    # 和 attempt-start 同样的竞态：20 个并发时有进程在 jsave 里炸掉。
+    with _state_lock():
+        return _work_init_locked(a)
+
+
+def _work_init_locked(a) -> int:
     d0 = jload(STATE, {"nodes": {}})
     n0 = (d0.get("nodes") or {}).get(a.node)
     #
@@ -1579,13 +1649,13 @@ def cmd_work_init(a) -> int:
                     "why": a.why or "",
                 })
             n["workdir"] = str(root)
-            jsave(STATE, d)
+            _jsave_locked(STATE, d)
     else:
         # 节点还没建：记下来，等 contract-draft 建节点时填
         pend = d.setdefault("_pending_workdir", {})
         if pend.get(a.node) != str(root):
             pend[a.node] = str(root)
-            jsave(STATE, d)
+            _jsave_locked(STATE, d)
 
     filled = 0
     empty = []
@@ -3458,8 +3528,13 @@ def _receipt_locked(a) -> int:
     _rid = getattr(a, "receipt_id", None)
     if _rid:
         import hashlib as _hl
+        # 摘要必须覆盖**会产生副作用的字段**。
+        # 踩过的坑（研究员 2026-12-15 复核）：原来只取五个字段，漏了 budget。
+        # 结果同一 id 只改 budget.turns（1→2）被当成"重放"，返回 0 ——
+        # 但预算恰恰是会改变结算的字段。漏它的后果是"同号异件"识别不出来。
         _body = json.dumps({k: entry.get(k) for k in
-                            ("status", "changed", "evidence", "not_done", "next")},
+                            ("status", "changed", "evidence", "not_done",
+                             "next", "budget", "attempt_id")},
                            ensure_ascii=False, sort_keys=True)
         _dig = _hl.sha256(_body.encode("utf-8")).hexdigest()[:16]
         for _old in receipts:
