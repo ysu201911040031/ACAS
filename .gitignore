@@ -1,6 +1,11 @@
-﻿__pycache__/
+__pycache__/
 *.pyc
 *.bak
+*.bak1
+*.bak2
+*.bak3
+*.tmp.*
+*.lock
 state.json
 _node/
 
