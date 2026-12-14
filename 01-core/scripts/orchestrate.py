@@ -3346,6 +3346,17 @@ def cmd_receipt(a) -> int:
     entry = dict(obj)
     entry["_at"] = now()
     entry["_round"] = len(receipts) + 1
+    # 归属到执行尝试（与 claim 一致，2026-12-15）
+    _aid2, _gen2, _stale2 = _resolve_attempt(n, getattr(a, "attempt", None))
+    entry["attempt_id"] = _aid2
+    entry["gen"] = _gen2
+    entry["stale"] = _stale2
+    if _stale2:
+        print("⚠ 这份回收单属于 **过期代次**（attempt=%s gen=%s，当前 gen=%s）"
+              % (_aid2, _gen2, _cur_gen(n)), file=sys.stderr)
+        print("  会正常收下并计入预算，但验收时应只认当前代次的交付。",
+              file=sys.stderr)
+
     # ── 幂等：同 receipt_id 只结算一次（2026-12-15 乙的第 4 条门槛）
     #
     # 为什么（实测确认过）：cmd_receipt 151 行里**没有 receipt_id、没有去重**，
@@ -5524,6 +5535,8 @@ def main() -> int:
     p.add_argument("--json", default=None, help="直接给 JSON 内容")
     p.add_argument("--receipt-id", dest="receipt_id", default=None,
                    help="幂等键：同号同内容只结算一次；同号异内容直接拒")
+    p.add_argument("--attempt", default=None,
+                   help="这份回收单属于哪次执行尝试（attempt-start 返回的 id）")
     p.set_defaults(fn=cmd_receipt)
 
     sub.add_parser("receipt-schema",
