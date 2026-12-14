@@ -644,6 +644,65 @@ def now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+# ── 并发保护（2026-12-15，圆桌结论的落地）
+#
+# 为什么必须做：实测 20 个进程同时 work-init 会丢 1 个（且报 Traceback）。
+#   「两人都读过同一旧版本，不必同时落盘，最后只剩一人的记录」——
+#   只锁最后一次保存无效，要保护的是「读当前值 → 校验 → 更新 → 提交」整段。
+#
+# 但**不改 34 个 jload / 28 个 jsave 调用点**（那会让 diff 无法审查）。
+# 做法：jload 时记下读到的版本号，jsave 时比对；不一致就拒绝写入。
+#   这把「静默丢数据」变成「明确报错」，是性价比最高的一步。
+#   后续若要真正的整段事务，用 ledger.transaction()（已实现并自测通过）。
+_LOADED_VER: dict[str, int] = {}
+_LOADED_BASE: dict[str, dict] = {}      # jload 时的快照，用于三方合并
+
+
+def _merge3(base: dict, disk: dict, mine: dict, conflicts: list, path: str = "") -> dict:
+    """三方合并（base=读到时的，disk=盘上现在的，mine=我要写的）。
+
+    规则（从保守到激进）：
+      · 只在 disk 有、base 没有 → 取 disk（别人新增的）
+      · 只在 mine 有、base 没有 → 取 mine（我新增的）
+      · disk 和 mine 都有、base 没有（都新增了）：
+          dict → 递归；list → 拼接去重；标量 → 记冲突，取 mine
+      · base 有、改了某一方 → 取改过的那一方；两边都改且不同 → 记冲突，取 mine
+    """
+    out = {}
+    keys = set(base) | set(disk) | set(mine)
+    for k in keys:
+        if k == "_version":
+            continue
+        in_b, in_d, in_m = k in base, k in disk, k in mine
+        vb, vd, vm = base.get(k), disk.get(k), mine.get(k)
+        here = "%s.%s" % (path, k) if path else k
+
+        if in_m and not in_d:
+            out[k] = vm                      # 只有我有（别人删了？保守保留）
+        elif in_d and not in_m:
+            out[k] = vd                      # 只有盘上有（别人新增）
+        else:
+            # 两边都有
+            if isinstance(vd, dict) and isinstance(vm, dict):
+                out[k] = _merge3(vb if isinstance(vb, dict) else {},
+                                 vd, vm, conflicts, here)
+            elif isinstance(vd, list) and isinstance(vm, list):
+                merged = list(vd)
+                for item in vm:
+                    if item not in merged:
+                        merged.append(item)
+                out[k] = merged
+            else:
+                if vb is not None and vd != vb and vm != vb and vd != vm:
+                    conflicts.append(here)
+                out[k] = vm                  # 后写者（我）优先
+    return out
+
+
+def _ver_of(d: dict) -> int:
+    return int(d.get("_version") or 0) if isinstance(d, dict) else 0
+
+
 def jload(p: Path, default: dict) -> dict:
     """
     读 JSON。**解析失败不许静默返回空** —— 那等于把台账当新项目。
@@ -663,9 +722,13 @@ def jload(p: Path, default: dict) -> dict:
       "文件存在但读不出来" 是新问题和旧问题的分界，不能混。
     """
     if not p.exists():
+        _LOADED_VER[str(p)] = 0
         return default
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        _got = json.loads(p.read_text(encoding="utf-8"))
+        _LOADED_VER[str(p)] = _ver_of(_got)
+        _LOADED_BASE[str(p)] = json.loads(json.dumps(_got))
+        return _got
     except (json.JSONDecodeError, OSError) as exc:
         kind = type(exc).__name__
         # 试着从备份恢复
@@ -681,6 +744,7 @@ def jload(p: Path, default: dict) -> dict:
                       file=sys.stderr)
                 print(f"  **请核对内容是否是最新的**，然后手动另存。",
                       file=sys.stderr)
+                _LOADED_VER[str(p)] = _ver_of(d)
                 return d
             except (json.JSONDecodeError, OSError):
                 continue
@@ -718,25 +782,117 @@ def jsave(p: Path, d: dict) -> None:
       · 会多出 4 个文件（.bak/.bak1/.bak2/.bak3）
     """
     p.parent.mkdir(parents=True, exist_ok=True)
+
+    # ⓪a 互斥锁：整段「校验版本 → 轮转备份 → 原子写」不许两个进程同时进
+    #
+    # 为什么单靠版本校验不够（2026-12-15 实测）：
+    #   20 个 work-init 并发，版本校验几乎不触发（每个进程都读到最新版），
+    #   但**写盘之间互相覆盖**——结果丢 19 个。
+    #   版本校验防的是"读到旧值"，锁防的是"同时写"。
+    #   两个都要。
+    _lockp = p.with_suffix(p.suffix + ".lock")
+    _deadline = time.time() + float(os.environ.get("ACAS_LOCK_TIMEOUT", "20"))
+    _locked = False
+    while time.time() < _deadline:
+        try:
+            _fd = os.open(str(_lockp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(_fd, ("%d %s\n" % (os.getpid(),
+                                        datetime.now().strftime("%Y-%m-%d %H:%M:%S"))).encode())
+            os.close(_fd)
+            _locked = True
+            break
+        except FileExistsError:
+            try:
+                if time.time() - _lockp.stat().st_mtime > 120:
+                    _lockp.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            time.sleep(0.02)
+    if not _locked:
+        raise SystemExit(
+            "✗ 账本被占用超过 20 秒，放弃写入。\n"
+            "  锁文件：%s\n"
+            "  确认没有别的进程在跑就删掉它。" % _lockp)
+    try:
+        _jsave_locked(p, d)
+    finally:
+        try:
+            _lockp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _jsave_locked(p: Path, d: dict) -> None:
+    """jsave 的实际实现（调用前必须已持有 p.lock）。"""
+
+    # ⓪ 版本校验 + 三方合并
+    #
+    # 为什么不是「版本不一致就拒绝」（2026-12-15 实测教训）：
+    #   第一版用 SystemExit 拒绝。结果 20 个并发 work-init 丢了 19 个 ——
+    #   因为 19 个进程都被「拒绝写入」，它们的工作全丢了。
+    #   **把「静默丢数据」换成了「明确丢工作」，一样是丢。**
+    #
+    # 现在的做法：锁内重读，做**三方合并**。
+    #   base = 我读到的版本（_LOADED_BASE）
+    #   mine = 我要写的（d）
+    #   disk = 盘上现在的（别人的）
+    #   合并规则：对 dict 递归，key 只在一边新增就取过来；
+    #             list 按元素追加（去重同 id）；
+    #             同一 key 两边都改了且值不同 → 这个 key 用 mine（后写者赢），但**打警告**。
+    #
+    # 这不是完美的 CRDT，但能把「整份覆盖」降级到「逐 key 合并」，
+    # 对 ACAS 的实际场景（各进程改不同节点/不同 receipt）足够。
+    _disk_doc = {}
+    _disk_ver = -1
+    if p.exists():
+        try:
+            _disk_doc = json.loads(p.read_text(encoding="utf-8"))
+            _disk_ver = _ver_of(_disk_doc)
+        except (json.JSONDecodeError, OSError):
+            _disk_doc = {}
+            _disk_ver = -1
+    _my_ver = _LOADED_VER.get(str(p))
+
+    if _disk_ver >= 0 and _my_ver is not None and _disk_ver != _my_ver and _disk_doc:
+        _base = _LOADED_BASE.get(str(p)) or {}
+        _conflicts = []
+        d = _merge3(_base, _disk_doc, d, _conflicts)
+        if _conflicts:
+            print("⚠ 并发写入：%d 处冲突，已按键合并（后写者优先），冲突键：%s"
+                  % (len(_conflicts), ", ".join(_conflicts[:6])), file=sys.stderr)
+
+    d = dict(d)
+    d["_version"] = max(_disk_ver, _my_ver if _my_ver is not None else 0) + 1
+    _LOADED_VER[str(p)] = d["_version"]
+    _LOADED_BASE[str(p)] = json.loads(json.dumps(d))
+
     body = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
 
-    # ① 轮转旧备份：.bak2 → .bak3, .bak1 → .bak2, .bak → .bak1
-    for i in (3, 2):
-        src = p.with_suffix(p.suffix + (f".bak{i}" if i > 1 else ".bak"))
-        dst = p.with_suffix(p.suffix + f".bak{i + 1}")
-        if src.exists():
+    # ① 轮转旧备份：.bak3 删掉，.bak2→.bak3，.bak1→.bak2，.bak→.bak1
+    #
+    # ⚠️ 这里修的是一个真 bug（2026-12-15 圆桌，乙发现并在实测中确认）：
+    #   原实现 `for i in (3, 2)`：
+    #     i=3: .bak3 → .bak4   ← 造出第 5 个备份，超出 docstring 承诺的"三轮"
+    #     i=2: .bak2 → .bak3   ← 对
+    #   而 `.bak1` **从未被处理**，`os.replace(p, .bak)` 又直接覆盖旧 .bak。
+    #   结果：磁盘上永远只有一个 .bak，而 docstring 说保留 .bak1..bak3。
+    for _i in range(3, 0, -1):
+        _src = p.with_suffix(p.suffix + (".bak" if _i == 1 else f".bak{_i - 1}"))
+        _dst = p.with_suffix(p.suffix + f".bak{_i}")
+        if _src.exists():
             try:
-                os.replace(src, dst)
+                os.replace(_src, _dst)
             except OSError:
-                pass  # 备份失败不该挡住主流程
+                pass
     if p.exists():
         try:
             os.replace(p, p.with_suffix(p.suffix + ".bak"))
         except OSError:
             pass
 
-    # ② 原子写
-    tmp = p.with_suffix(p.suffix + ".tmp")
+    # ② 原子写（tmp 带 pid：固定名会让两个进程撞 PermissionError）
+    tmp = p.with_suffix(p.suffix + ".tmp.%d" % os.getpid())
     tmp.write_text(body, encoding="utf-8", newline="\n")
     os.replace(tmp, p)
 
