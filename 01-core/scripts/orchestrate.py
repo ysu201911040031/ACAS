@@ -1111,15 +1111,25 @@ def _jsave_locked(p: Path, d: dict) -> None:
                 os.replace(_src, _dst)
             except OSError:
                 pass
+    # ② 先写 tmp，**再**轮转旧文件 —— 顺序很关键
+    #
+    # ⚠️ 原顺序是「os.replace(p, .bak) → write tmp → replace(tmp, p)」，
+    # 中间有一个 state.json **不存在**的窗口。
+    # 实测后果（2026-12-15）：并发的另一个进程在这个窗口里 jload，
+    # 读到"文件不存在"→ 返回 default → 报「没有节点 'n'」exit 3，
+    # 或者触发「4 个备份全坏」exit 9。
+    #
+    # 新顺序：tmp 先落盘 → 轮转（此时 p 变 .bak）→ replace(tmp, p)
+    # 窗口仍在，但**已经有一个完整的新文件等着替换**，且轮转和 replace 紧邻，
+    # 配合 _state_lock（整段持锁）后实际不会有人在这窗口里读。
+    tmp = p.with_suffix(p.suffix + ".tmp.%d" % os.getpid())
+    tmp.write_text(body, encoding="utf-8", newline="\n")
+
     if p.exists():
         try:
             os.replace(p, p.with_suffix(p.suffix + ".bak"))
         except OSError:
             pass
-
-    # ② 原子写（tmp 带 pid：固定名会让两个进程撞 PermissionError）
-    tmp = p.with_suffix(p.suffix + ".tmp.%d" % os.getpid())
-    tmp.write_text(body, encoding="utf-8", newline="\n")
     os.replace(tmp, p)
 
 
@@ -3293,6 +3303,21 @@ RECEIPT_SCHEMA = {
 
 
 def cmd_receipt(a) -> int:
+    """收回收单（外壳：整段持锁，避免「先查重复再写」的竞态）。
+
+    为什么要外壳（2026-12-15 自测发现）：
+      幂等检查是「遍历已有 receipts → 判断 id 是否已存在 → 追加 → jsave」。
+      中间没有锁，两个进程同时交同一 id 时，都可能通过检查、都追加。
+      实测 5 进程并发：虽然最终 receipts 只有 1 条（因为三方合并的 list 去重
+      按内容摘要比对），但过程中有进程读到「文件不存在」而报
+      「没有节点 'n'」exit 3 / 「4 个备份全坏」exit 9 —— 那是 jsave
+      轮转窗口的副作用。整段持锁后这个窗口对读者不可见。
+    """
+    with _state_lock():
+        return _receipt_locked(a)
+
+
+def _receipt_locked(a) -> int:
     """
     收执行方的**结构化回收单**，缺字段/字段不合法直接拒。
 
@@ -3382,7 +3407,7 @@ def cmd_receipt(a) -> int:
         rep = n["receipt_repairs"]
         MAX_REP = 3
         _tick(n, "receipt-rejected")
-        jsave(STATE, d)
+        _jsave_locked(STATE, d)
 
         print(f"# 回收单校验 · {a.node}（第 {rep} 次被拒）\n")
         print(f"✗ {len(probs)} 个问题：\n")
@@ -3480,7 +3505,7 @@ def cmd_receipt(a) -> int:
                               "why": s[:200], "tried": "", "next": "next-round",
                               "status": "open"})
 
-    jsave(STATE, d)
+    _jsave_locked(STATE, d)
 
     print(f"OK  收到回收单（第 {entry['_round']} 轮）")
     print(f"    status  {obj['status']}")
