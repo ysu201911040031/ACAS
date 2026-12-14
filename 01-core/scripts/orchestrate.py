@@ -200,6 +200,159 @@ def run_cmd_and_capture(cmd: str, cwd: str | None = None,
         return 7, f"[执行失败] {type(e).__name__}: {e}"
 
 
+# ══════════════════════════════════════════════ 执行尝试（attempt）
+#
+# 为什么需要（2026-12-15 圆桌，乙的四条准入门槛）：
+#   第 2 条「争领只有一个授权」和第 3 条「过期代次不能覆盖」都依赖这个概念。
+#   现状：claim / receipt 直接挂在节点上，没有"第几次领取"的标识，
+#   所以「重试 / 换人 / 接替」三种情况在账本上完全同形。
+#   乙的原话：「换人不产生第二份需求；分工也不是互相重试。」
+#
+# 设计要点（详见 discussion/.../70-attempt设计.md）：
+#   · 不新增文件，只在节点上加 attempts 台账
+#   · claim / receipt 加 attempt_id + gen 两个可选字段（老数据视作 gen=0）
+#   · 租约制：派出去带 lease_until，超时可被接替
+#   · 迟到件：gen 小于当前最大 → 接受但标记 stale，不改变当前候选
+
+ATTEMPT_ACTIVE = ("active",)
+
+
+def _attempts_of(n: dict) -> list:
+    return n.setdefault("attempts", [])
+
+
+def _cur_gen(n: dict) -> int:
+    """当前最大代次。没有 attempts 时返回 0（史前）。"""
+    return max([int(x.get("gen") or 0) for x in _attempts_of(n)] or [0])
+
+
+def _active_attempt(n: dict) -> dict | None:
+    """当前有效的尝试（status=active 且租约未过期）。"""
+    now_s = now()
+    for x in reversed(_attempts_of(n)):
+        if x.get("status") not in ATTEMPT_ACTIVE:
+            continue
+        lu = x.get("lease_until") or ""
+        if lu and lu < now_s:
+            x["status"] = "expired"
+            continue
+        return x
+    return None
+
+
+def cmd_attempt_start(a) -> int:
+    """领取一次执行权。同一节点同时只能有一个 active 尝试。"""
+    d = jload(STATE, {"nodes": {}})
+    n = _node(d, a.node)
+
+    cur = _active_attempt(n)
+    if cur:
+        print(f"[拒绝] {a.node} 已有生效的执行权", file=sys.stderr)
+        print(f"       attempt_id={cur.get('attempt_id')}  gen={cur.get('gen')}", file=sys.stderr)
+        print(f"       持有人={cur.get('by')}  到期={cur.get('lease_until')}", file=sys.stderr)
+        print(f"       要接替：等它过期，或 attempt-end --abandon", file=sys.stderr)
+        return 5
+
+    gen = _cur_gen(n) + 1
+    lease_min = float(a.lease_min or 60)
+    aid = "att-%d" % gen
+    rec = {
+        "attempt_id": aid,
+        "gen": gen,
+        "by": a.by or "executor",
+        "started_at": now(),
+        "lease_until": "",
+        "status": "active",
+        "workdir": str(_workdir(a.node, Path(a.base) if a.base else None)),
+    }
+    # 算租约到期
+    try:
+        from datetime import timedelta
+        rec["lease_until"] = (datetime.now() + timedelta(minutes=lease_min)).strftime(
+            "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        rec["lease_until"] = ""
+
+    _attempts_of(n).append(rec)
+    jsave(STATE, d)
+    print(f"OK  已领取执行权")
+    print(f"    attempt_id : {aid}")
+    print(f"    gen        : {gen}")
+    print(f"    持有人     : {rec['by']}")
+    print(f"    到期       : {rec['lease_until']}")
+    print(f"    工作区     : {rec['workdir']}")
+    print()
+    print(f"  登记结论时带上：--attempt {aid}")
+    return 0
+
+
+def cmd_attempt_renew(a) -> int:
+    """续租。"""
+    d = jload(STATE, {"nodes": {}})
+    n = _node(d, a.node)
+    for x in _attempts_of(n):
+        if x.get("attempt_id") == a.attempt:
+            from datetime import timedelta
+            x["lease_until"] = (datetime.now() + timedelta(minutes=float(a.lease_min or 60))
+                                ).strftime("%Y-%m-%d %H:%M:%S")
+            x["status"] = "active"
+            jsave(STATE, d)
+            print(f"OK  {a.attempt} 续租至 {x['lease_until']}")
+            return 0
+    return die(3, f"[拒绝] 没有这个 attempt：{a.attempt}")
+
+
+def cmd_attempt_end(a) -> int:
+    """结束一次尝试（正常提交或放弃）。"""
+    d = jload(STATE, {"nodes": {}})
+    n = _node(d, a.node)
+    for x in _attempts_of(n):
+        if x.get("attempt_id") == a.attempt:
+            x["status"] = "abandoned" if a.abandon else "submitted"
+            x["ended_at"] = now()
+            jsave(STATE, d)
+            print(f"OK  {a.attempt} → {x['status']}")
+            return 0
+    return die(3, f"[拒绝] 没有这个 attempt：{a.attempt}")
+
+
+def cmd_attempt_list(a) -> int:
+    """列出某节点的尝试。"""
+    d = jload(STATE, {"nodes": {}})
+    n = _node(d, a.node)
+    xs = _attempts_of(n)
+    if not xs:
+        print(f"（{a.node} 没有执行尝试记录。老节点都是这样，视作 gen=0）")
+        return 0
+    cur = _active_attempt(n)
+    print(f"# {a.node} 的执行尝试（当前代次 {_cur_gen(n)}）\n")
+    print(f"{'attempt':12} {'gen':>4} {'状态':10} {'持有人':14} {'到期':20}")
+    print("-" * 66)
+    for x in xs:
+        mark = " ←当前" if cur and x.get("attempt_id") == cur.get("attempt_id") else ""
+        print("%-12s %4s %-10s %-14s %-20s%s" % (
+            x.get("attempt_id"), x.get("gen"), x.get("status"),
+            x.get("by"), x.get("lease_until"), mark))
+    return 0
+
+
+def _resolve_attempt(n: dict, aid: str | None) -> tuple[str, int, bool]:
+    """给 claim/receipt 用：解析 attempt_id 和 gen。
+
+    返回 (attempt_id, gen, is_stale)。
+      · 没给 aid → (None, 当前代次, False)  —— 老用法，当作"当前"
+      · 给了但不存在 → (aid, 0, True)        —— 记下来但标 stale
+      · 给了且存在 → (aid, 该次 gen, gen < 当前)
+    """
+    if not aid:
+        return None, _cur_gen(n), False
+    for x in _attempts_of(n):
+        if x.get("attempt_id") == aid:
+            g = int(x.get("gen") or 0)
+            return aid, g, g < _cur_gen(n)
+    return aid, 0, True
+
+
 def cmd_claim(a) -> int:
     """
     登记一条结论，必须当场跑证据命令并匹配成功。
@@ -493,9 +646,19 @@ def cmd_claim(a) -> int:
     # 注意：ev_dir / seq / digest / _dump_evidence 已在上面算过（被拒分支也要用）
     ok_file = _dump_evidence("ok")
 
+    # 归属到执行尝试（2026-12-15）。老用法不给 --attempt 时：
+    #   attempt_id=None, gen=当前代次, stale=False —— 与旧行为等价。
+    _aid, _gen, _stale = _resolve_attempt(n, getattr(a, "attempt", None))
+    if _stale:
+        print("⚠ 这次结论属于 **过期代次**（attempt=%s gen=%s，当前 gen=%s）"
+              % (_aid, _gen, _cur_gen(n)), file=sys.stderr)
+        print("  会正常登记，但标记 stale；后续验收应只认当前代次的证据。",
+              file=sys.stderr)
+
     claims.append({
         "at": now(), "text": text, "kind": "fact",
         "text_norm_hash": _nh,
+        "attempt_id": _aid, "gen": _gen, "stale": _stale,
         "verify": a.verify, "verify_sig": _cs, "expect": a.expect or "",
         "exit": code,
         # 只存引用 + 指纹，**不存全文**
@@ -1715,12 +1878,23 @@ def cmd_work_check(a) -> int:
     #   no_ev 只收 kind!=fact —— 于是「kind=fact 但 matched=False」两边都不收，
     #   直接从统计里蒸发。实测：1 条有据 + 1 条 fact未命中 → 报「有据 1｜无据 0」并放行。
     #   那条未命中的事实断言本该是被拦住的那一条。
-    facts = [c for c in claims if c.get("kind") == "fact" and c.get("matched")]
+    # 「有据」必须排除 stale（过期代次的证据）。
+    # 为什么（2026-12-15 乙的第 3 条门槛「过期代次不能覆盖」）：
+    #   att-1 过期、att-2 生效后，att-1 迟到的证据不能算作当前候选的举证。
+    #   老数据 stale 字段缺失 → 视作 False（兼容）。
+    facts = [c for c in claims
+             if c.get("kind") == "fact" and c.get("matched") and not c.get("stale")]
+    stale_facts = [c for c in claims
+                   if c.get("kind") == "fact" and c.get("matched") and c.get("stale")]
     missed = [c for c in claims if c.get("kind") == "fact" and not c.get("matched")]
     no_ev = [c for c in claims if c.get("kind") != "fact"]
 
-    print(f"\n结论台账：有据 {len(facts)} 条｜无据 {len(no_ev)} 条"
-          + (f"｜**事实断言未命中 {len(missed)} 条**" if missed else ""))
+    _extra = ""
+    if stale_facts:
+        _extra += f"｜**过期代次证据 {len(stale_facts)} 条（不计入）**"
+    if missed:
+        _extra += f"｜**事实断言未命中 {len(missed)} 条**"
+    print(f"\n结论台账：有据 {len(facts)} 条｜无据 {len(no_ev)} 条{_extra}")
     if missed:
         print("\n✗ 以下事实断言**跑过命令但没命中期望值**，不能当结论用：")
         for i, c in enumerate(missed[:8], 1):
@@ -5201,6 +5375,30 @@ def main() -> int:
                         "只给 --strict 等于 delivery_acceptance")
     p.set_defaults(fn=cmd_work_check)
 
+    p = sub.add_parser("attempt-start", help="领取一次执行权（同节点同时只能一个 active）")
+    p.add_argument("node")
+    p.add_argument("--by", default=None, help="持有人标识（默认 executor）")
+    p.add_argument("--base", default=None, help="工作区根（默认当前目录）")
+    p.add_argument("--lease-min", dest="lease_min", type=float, default=60,
+                   help="租约时长（分钟），默认 60")
+    p.set_defaults(fn=cmd_attempt_start)
+
+    p = sub.add_parser("attempt-renew", help="续租一次执行权")
+    p.add_argument("node")
+    p.add_argument("--attempt", required=True)
+    p.add_argument("--lease-min", dest="lease_min", type=float, default=60)
+    p.set_defaults(fn=cmd_attempt_renew)
+
+    p = sub.add_parser("attempt-end", help="结束一次执行权（提交或放弃）")
+    p.add_argument("node")
+    p.add_argument("--attempt", required=True)
+    p.add_argument("--abandon", action="store_true", help="放弃而不是提交")
+    p.set_defaults(fn=cmd_attempt_end)
+
+    p = sub.add_parser("attempt-list", help="列出某节点的执行尝试")
+    p.add_argument("node")
+    p.set_defaults(fn=cmd_attempt_list)
+
     p = sub.add_parser("claim", help="登记一条结论（事实断言必须当场跑证据命令）")
     p.add_argument("node")
     p.add_argument("--text", required=True, help="结论，一句话")
@@ -5209,6 +5407,8 @@ def main() -> int:
     p.add_argument("--expect-none", dest="expect_none", default=None,
                    help="断言输出里**不该出现**某内容（用于「查无」类结论，如"
                         "「第三页没有 btn_db」）")
+    p.add_argument("--attempt", default=None,
+                   help="这次结论属于哪次执行尝试（attempt-start 返回的 id）")
     p.add_argument("--cwd", default=None, help="命令在哪个目录跑")
     p.add_argument("--as-speculation", dest="as_speculation", action="store_true",
                    help="明确标成推测（含'可能/大概'等词时必需）")
