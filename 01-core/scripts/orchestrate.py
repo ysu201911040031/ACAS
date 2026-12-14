@@ -350,20 +350,36 @@ def _attempt_start_locked(a) -> int:
 
 
 def cmd_attempt_renew(a) -> int:
-    """续租。"""
+    """续租。
+
+    ⚠️ 只能续「当前生效的」那一次，不能复活已结束的（2026-12-15 乙复核发现）。
+       原来的实现只判断 ID 存不存在，然后把 status 改回 active ——
+       实测：att-1 abandoned、att-2 active，给 att-1 续租 → **两条都变 active**，
+       而且不需要并发。后果：已放弃的执行方可以自己复活，和当前持有人同时写。
+    """
+    with _state_lock():
+        return _attempt_renew_locked(a)
+
+
+def _attempt_renew_locked(a) -> int:
     d = jload(STATE, {"nodes": {}})
     n = _node(d, a.node)
+    cur = _active_attempt(n)
     for x in _attempts_of(n):
-        if x.get("attempt_id") == a.attempt:
-            from datetime import timedelta
-            x["lease_until"] = (datetime.now() + timedelta(minutes=float(a.lease_min or 60))
-                                ).strftime("%Y-%m-%d %H:%M:%S")
-            x["status"] = "active"
-            jsave(STATE, d)
-            print(f"OK  {a.attempt} 续租至 {x['lease_until']}")
-            return 0
+        if x.get("attempt_id") != a.attempt:
+            continue
+        if not cur or cur.get("attempt_id") != a.attempt:
+            return die(5,
+                       f"[拒绝] {a.attempt} 不是当前生效的执行权（state={x.get('status')}）",
+                       f"       当前生效：{(cur or {}).get('attempt_id') or '无'}",
+                       "       已结束的执行权不能续租 —— 要重新做请 attempt-start 领新的。")
+        from datetime import timedelta
+        x["lease_until"] = (datetime.now() + timedelta(minutes=float(a.lease_min or 60))
+                            ).strftime("%Y-%m-%d %H:%M:%S")
+        _jsave_locked(STATE, d)
+        print(f"OK  {a.attempt} 续租至 {x['lease_until']}")
+        return 0
     return die(3, f"[拒绝] 没有这个 attempt：{a.attempt}")
-
 
 def cmd_attempt_end(a) -> int:
     """结束一次尝试（正常提交或放弃）。"""
@@ -4898,7 +4914,12 @@ def derive_owner(n: dict) -> str:
     if n.get("state") != "active":
         return "setup"
 
-    if n.get("receipts"):
+    # 只认「当前代次」的回收单（2026-12-15 乙复核发现）。
+    # 原来任何一份回单都归 human —— 于是**过期执行方交一份就能让当前执行方失去派单资格**。
+    # 实测：att-1 expired、att-2 active，att-1 交回单后 owner 从 agent 变 human。
+    # 语义：过期工作的资源消耗可以单独记账，但不该改变当前候选的归属判定。
+    _valid_receipts = [r for r in (n.get("receipts") or []) if not r.get("stale")]
+    if _valid_receipts:
         # 交过回收单 = 活交上来了，等人验收
         return "human"
 
