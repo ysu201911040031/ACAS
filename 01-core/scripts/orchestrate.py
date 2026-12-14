@@ -3346,6 +3346,45 @@ def cmd_receipt(a) -> int:
     entry = dict(obj)
     entry["_at"] = now()
     entry["_round"] = len(receipts) + 1
+    # ── 幂等：同 receipt_id 只结算一次（2026-12-15 乙的第 4 条门槛）
+    #
+    # 为什么（实测确认过）：cmd_receipt 151 行里**没有 receipt_id、没有去重**，
+    # 同一份回收单提交三次会写入三份，预算被扣三次。
+    # 乙的原话：「一份回执、一次结算；换件明确冲突，原摘要不变。」
+    #
+    # 规则：
+    #   · 给了 --receipt-id 且已存在、内容摘要相同 → 返回原回执，不新增、不扣预算
+    #   · 给了 --receipt-id 且已存在、内容摘要不同 → 拒绝（同号异件）
+    #   · 没给 --receipt-id → 按旧行为（每次都是新的一份）
+    _rid = getattr(a, "receipt_id", None)
+    if _rid:
+        import hashlib as _hl
+        _body = json.dumps({k: entry.get(k) for k in
+                            ("status", "changed", "evidence", "not_done", "next")},
+                           ensure_ascii=False, sort_keys=True)
+        _dig = _hl.sha256(_body.encode("utf-8")).hexdigest()[:16]
+        for _old in receipts:
+            if _old.get("receipt_id") != _rid:
+                continue
+            if _old.get("content_sha256") == _dig:
+                print(f"OK  这份回收单已经交过了（幂等）")
+                print(f"    receipt_id : {_rid}")
+                print(f"    首次提交   : {_old.get('_at') or _old.get('at') or '?'}")
+                print(f"    第 {_old.get('_round') or '?'} 轮")
+                print(f"    内容摘要   : {_dig}")
+                print()
+                print(f"  没有重复计入预算，也没有新增一条。")
+                return 0
+            return die(2,
+                       f"[拒绝] 同号异件：receipt_id={_rid} 已存在，但内容不同",
+                       f"       已有摘要 {_old.get('content_sha256')}，本次 {_dig}",
+                       f"       要改内容请用新的 receipt_id；要重交请先确认原件无效。")
+        entry["receipt_id"] = _rid
+        entry["content_sha256"] = _dig
+    else:
+        entry["receipt_id"] = None
+        entry["content_sha256"] = None
+
     receipts.append(entry)
 
     # 预算：**一次回收至少算 1 轮**（收活本身是一轮），再加上它自报的
@@ -5483,6 +5522,8 @@ def main() -> int:
     p.add_argument("node")
     p.add_argument("--file", default=None, help="回收单 JSON 文件")
     p.add_argument("--json", default=None, help="直接给 JSON 内容")
+    p.add_argument("--receipt-id", dest="receipt_id", default=None,
+                   help="幂等键：同号同内容只结算一次；同号异内容直接拒")
     p.set_defaults(fn=cmd_receipt)
 
     sub.add_parser("receipt-schema",
