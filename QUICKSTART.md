@@ -175,7 +175,8 @@ $PY $S trust <agent>                 # 某 agent 的分数与历史
 $PY $S contract-show <node>          # 看契约全文
 $PY $S contract-import <node> --from <契约文件>   # 导入已有契约
 $PY $S work-init <node>              # 建工作目录
-$PY $S work-check <node> --strict    # 查目录 + 查举证
+$PY $S work-check <node> --strict    # 收工：查目录 + 查举证 + 须 active
+$PY $S work-check <node> --phase draft_review   # 送审前：允许 SKIP、不要求举证（不等于可以收工）
 $PY $S claim <node> --text ... --verify ... --expect ...  # 登记结论
 $PY $S claims <node>                 # 结论台账
 $PY $S review-paths <repo> --expect "<白名单>"   # 查越界

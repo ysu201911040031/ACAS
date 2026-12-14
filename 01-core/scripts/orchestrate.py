@@ -863,6 +863,10 @@ def _tpl_contract(node: str, n: dict) -> str:
     L += ["", "## 完成判据（缺证据算未完成）", ""]
     for i, x in enumerate(n.get("done_when") or [], 1):
         L.append(f"{i}. {x}")
+    if n.get("skip_ok"):
+        L += ["", "## 收工时允许只放 SKIP.md 的目录（随契约批准生效）", ""]
+        for x in n["skip_ok"]:
+            L.append(f"- `{x}`")
     for k in ("strict", "advisory", "ignored"):
         items = c.get(k) or []
         if not items:
@@ -1057,8 +1061,102 @@ def ensure_workdir(node: str, base: Path | None = None, quiet: bool = False) -> 
 
 
 def cmd_work_init(a) -> int:
+    # ── 绑定保护必须在 ensure_workdir 之前（P0-B）
+    #
+    # 为什么不能等到写 workdir 那一步（原 1079 行）：
+    #   ensure_workdir 会 root.mkdir() 并写 README —— 那时已经**在错误位置建了目录**。
+    #   先建后拒，等于"拒绝了一个已经发生的副作用"。
+    d0 = jload(STATE, {"nodes": {}})
+    n0 = (d0.get("nodes") or {}).get(a.node)
+    #
+    # ⚠️ 必须同时读 _pending_workdir（研究员 2026-12-15 P0-B 复核，场景1）。
+    # 踩过的坑：节点还没建契约时，第一次 work-init 只把路径写进 _pending_workdir。
+    # 第二次从别的 cwd 跑，这里只从 nodes 取 → 拿到 None → 判「新登记」→
+    # pending 被改到新位置，第一次的绑定和已写下的证据全部失联，**且无迁移日志**。
+    # 「第一次写下的绑定，第二次作决定时没有读」——正常工作顺序就能触发。
+    if n0 is None:
+        pend = (d0.get("_pending_workdir") or {}).get(a.node)
+        if pend:
+            n0 = {"workdir": pend, "_from_pending": True}
+    probe = _workdir(a.node, Path(a.base) if a.base else None)
+    # 目标路径是普通文件时必须给可读错误，不能让 ensure_workdir 抛 traceback
+    # （研究员 2026-12-15 P0-B 复核，场景5：新目标为文件 → FileExistsError，exit 1）
+    if probe.exists() and not probe.is_dir():
+        return die(2, "[拒绝] 工作目录路径已存在，但它是**文件**不是目录：%s" % probe,
+                   "       请先移走或删除它，再重跑。")
+    verdict, why = _decide_binding(n0, probe)
+
+    if getattr(a, "rebind", False):
+        if not getattr(a, "by_user", False) or not getattr(a, "why", None):
+            return die(2, "[拒绝] --rebind 需要同时给 --by-user 和 --why",
+                       "       --by-user：确认这是人做的决定，不是 agent 自作主张",
+                       "       --why    ：写清为什么改（如「整盘迁移 C:→H:」）")
+        if verdict == "lost":
+            # 迁移通道有两条，按可信度分级：
+            #   ① 目标带 .acas-node.json 且 node 匹配 → 强证据，直接允许
+            #   ② 目标干净或标记缺失 → 需要 --adopt 显式确认（弱证据，但留痕）
+            #
+            # 为什么必须有 ②（2026-12-15 自测发现的设计缺陷）：
+            #   真迁移后新目录不可能自带标记——用户把 C:/work/n 搬到 H:/work/n，
+            #   目标目录是新的，哪来的 .acas-node.json？
+            #   只有 ① 的话，正常迁移会被永久阻塞（这正是乙警告过的情形）。
+            # 但不能无条件允许，否则"随便指向一个目录就能改账本"。
+            # 所以 ② 要求：--adopt 显式声明"我知道这是同一个节点的位置"。
+            mark = _read_node_mark(probe)
+            mark_file = probe / NODE_MARK
+            if mark == a.node:
+                verdict, why = "allow", "迁移（已校验节点身份标记）"
+            elif mark is not None and mark != a.node:
+                # 「有证据表明属于另一个节点」与「没有证据」是两件事，不能合并
+                # （研究员 2026-12-15 P0-B 复核，场景4）。
+                # 踩过的坑：目标标记写着 {"node":"other"}，--adopt 却当"无标记"放行了，
+                # 账本把该目录登记给 n，磁盘标记仍写着 other —— 制造永久的身份矛盾。
+                return die(2, "[拒绝] 迁移目标的身份标记属于**另一个节点**：%s" % probe,
+                           "       标记里的 node = %r，本次要绑定的是 %r" % (mark, a.node),
+                           "       这不是「新目录没有标记」，而是「明确是别人的目录」。",
+                           "       确认无误请先移走或删除 %s，再重试。" % NODE_MARK)
+            elif mark_file.exists():
+                # 文件在但读不出来（损坏）—— 同样不能当"无标记"放过
+                return die(2, "[拒绝] 迁移目标的身份标记**损坏**：%s" % mark_file,
+                           "       文件存在但读不出合法 JSON。不能当「没有标记」处理。",
+                           "       修好或删掉它再重试。")
+            elif getattr(a, "adopt", False):
+                verdict, why = "allow", "迁移（--adopt 显式确认，目标为全新目录）"
+            else:
+                return die(2, "[拒绝] 迁移目标没有可用的节点身份标记：%s" % probe,
+                           "       缺 %s（读到：%r）" % (NODE_MARK, mark),
+                           "       如果是整盘迁移、目标目录是新建的（不可能自带标记）：",
+                           "         work-init %s --rebind --by-user --why \"<原因>\" --adopt" % a.node,
+                           "       为什么默认拒绝：不能用普通初始化代替迁移授权——"
+                           "否则随便指向一个目录就能把账本改走。")
+        elif verdict == "conflict":
+            verdict, why = "allow", "强制改绑（--rebind --by-user）"
+        else:
+            verdict, why = "allow", "rebind 覆盖：%s" % verdict
+
+    if verdict == "conflict":
+        return die(14, "[拒绝] 不覆盖已登记的工作目录",
+                   "       %s" % why,
+                   "       要迁移：work-init %s --rebind --by-user --why \"<原因>\"" % a.node,
+                   "       要就地补齐：到旧目录下重跑（不要带 --base）")
+    if verdict == "lost":
+        return die(15, "[拒绝] 登记的工作目录已失联",
+                   "       %s" % why,
+                   "       这不是「首次登记」——账本里有登记，只是目录现在找不到。",
+                   "       磁盘/移动硬盘没挂？插上后重跑：work-init %s" % a.node,
+                   "       真的搬走了？work-init %s --rebind --by-user --why \"<原因>\"" % a.node)
+    if verdict == "adopt" and not getattr(a, "adopt", False):
+        return die(14, "[拒绝] 需要确认是「补登记」还是「新建」",
+                   "       %s" % why,
+                   "       确认这个目录就是该节点的产出：work-init %s --adopt" % a.node,
+                   "       否则换一个 cwd 或给 --base 指向新位置")
+
     root = ensure_workdir(a.node, Path(a.base) if a.base else None, quiet=True)
-    print(f"OK  工作目录：{root}\n")
+    print(f"OK  工作目录：{root}")
+    if verdict == "allow" and why:
+        print(f"    绑定：{why}")
+    print()
+    _write_node_mark(root, a.node)
 
     # ⚠️ 2026-12-11 修的一个真 bug：原来 `work-init` **不写 workdir**。
     #
@@ -1076,6 +1174,18 @@ def cmd_work_init(a) -> int:
     n = (d.get("nodes") or {}).get(a.node)
     if n is not None:
         if n.get("workdir") != str(root):
+            # 改绑必须留痕（P0-B）。为什么：
+            #   迁移是不可逆的（账本指向变了），事后要能回答"谁、什么时候、为什么改的"。
+            #   用独立字段 rebind_log 而不是塞 review_log —— 语义不同：
+            #   review_log 记契约状态迁移，rebind_log 记位置迁移。
+            if getattr(a, "rebind", False):
+                n.setdefault("rebind_log", []).append({
+                    "at": now(),
+                    "from": n.get("workdir"),
+                    "to": str(root),
+                    "by": "user" if getattr(a, "by_user", False) else "executor",
+                    "why": a.why or "",
+                })
             n["workdir"] = str(root)
             jsave(STATE, d)
     else:
@@ -1127,8 +1237,246 @@ def cmd_work_init(a) -> int:
     return 0
 
 
+# 交付验收阶段默认不许只放 SKIP.md 的目录；契约 skip_ok 可按节点放行
+# （P0-A 2026-12-15：纯调研节点可能没有 05-验收 → 禁用清单不能写死，必须契约可配）
+NO_SKIP_DEFAULT = ("04-产出", "05-验收")
+
+
+def _real_in(sub: Path, root: Path | None = None) -> list:
+    """sub 里的实质文件：非 README/SKIP、无模板标记、去空白后 ≥40 字。
+
+    work-check 与 work-init（P0-B 绑定保护）共用这一份判据，不许各写一份。
+    踩过的坑 1：第一版用「字数 > 60 且不含'待补充'」，模板自己就满足条件 → 改用模板标记。
+    踩过的坑 2（R2 E3）：SKIP.md 被算进「实质文件」，只放 SKIP 的目录显示 ✓ → 排除 SKIP.md。
+    """
+    real = []
+    if not sub.is_dir():
+        return real
+    for f in sub.iterdir():
+        if not f.is_file() or f.name in ("README.md", "SKIP.md"):
+            continue
+        try:
+            txt = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _is_template_copy(txt) or len(txt.strip()) < 40:
+            continue
+        # 拷贝需求检测：只在**非 00-需求 目录**里做。
+        # 踩过的坑（2026-12-15 我自己引入的回归）：
+        #   一开始没有这个条件，于是 00-需求/BRIEF.md 拿自己跟自己比 → 永远"像需求" → 被排除，
+        #   结果 qss 的 00-需求 判空、整个节点从 exit 0 掉到 exit 4。
+        #   自指比较是逻辑错，不是判据问题。
+        if root is not None and sub != (root / "00-需求") and _looks_like_requirement(txt, root):
+            continue
+        real.append(f)
+    return real
+
+
+# ── 工作目录绑定保护（P0-B）
+#
+# 为什么需要（2026-12-15 圆桌）：
+#   cmd_work_init 用 cwd 拼路径（_workdir → Path.cwd()），然后无条件写回 n["workdir"]。
+#   更糟的是 work-check 报「目录不存在」时会提示「先跑 work-init」——
+#   于是**照工具提示操作**就会在错误的 cwd 下覆盖真实登记。
+#   实测：taskflow 的 workdir 在 C:\...\2026_12_02_03-33-51\work\taskflow，
+#   在 H:\agent\ACAS 下跑 work-init 会把账本永久指到错误位置。
+#
+# 两种必须同时挡住的情况（甲、乙各给一个反例）：
+#   甲：移动硬盘没插 → is_dir() False → 若按「不存在就允许」会静默改写，回到原 bug
+#   乙：整盘迁移、旧目录已删 → 若一律拒绝会永久阻塞
+#   解法：把「未绑定」和「已绑定但失联」分开；后者给人一条显式的迁移通道。
+
+NODE_MARK = ".acas-node.json"
+
+
+def _write_node_mark(root: Path, node: str) -> None:
+    """在工作目录根写节点身份标记。不存路径 —— 迁移后路径会变，节点身份不变。"""
+    f = root / NODE_MARK
+    if f.exists():
+        return
+    try:
+        f.write_text(json.dumps({"node": node, "acas": "v3"}, ensure_ascii=False) + "\n",
+                     encoding="utf-8", newline="\n")
+    except OSError:
+        pass   # 标记是"未来迁移时用"，写不进去不该挡住当前工作
+
+
+def _read_node_mark(root: Path) -> str | None:
+    """读节点身份标记里的 node 字段；没有/坏了返回 None。"""
+    f = root / NODE_MARK
+    try:
+        return json.loads(f.read_text(encoding="utf-8")).get("node")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+# 目录模板正文的固定尾巴（去掉首行 `# 产出目录 · <节点>` 与 TEMPLATE_MARK 之后）。
+# 为什么要这个（乙 2026-12-15 检查单 A15 发现）：
+#   把模板里的 `<!-- TEMPLATE: 未填 -->` 那一行删掉，模板就变成"实质文件"。
+#   实测：04-产出 只放去标记的模板 → 判「✓ 1 个实质文件」→ 整个节点 exit 0。
+#   光靠 TEMPLATE_MARK 不够，因为**标记可以被删**。
+#   所以再比一次正文：正文与模板原文一致（忽略首行节点名）的，也不算产出。
+_TPL_BODY = (
+    "把实际交付物放这里：报告、代码清单、截图、编译输出。\n\n"
+    "**要求**：文件名要能看出是什么；不要用 `output1.txt` 这种。\n\n"
+    "登记时会被核对：写进来的路径**必须真实存在**，否则验收判不合格。\n"
+)
+
+
+def _norm_tpl(txt: str) -> str:
+    """归一化：去首行（含节点名）、去 TEMPLATE_MARK、去行首空白与空行差异。"""
+    lines = [l for l in txt.replace("\r\n", "\n").split("\n")]
+    if lines and lines[0].startswith("# 产出目录"):
+        lines = lines[1:]
+    body = "\n".join(lines).replace(TEMPLATE_MARK, "")
+    return "\n".join(l.strip() for l in body.split("\n") if l.strip())
+
+
+_TPL_NORM = _norm_tpl(_TPL_BODY)
+
+
+def _looks_like_requirement(txt: str, root: Path) -> bool:
+    """这个文件是不是把 00-需求 的内容原样拷过来的？
+
+    为什么（乙 2026-12-15 检查单 A15）：
+      把 BRIEF.md 原样复制到 04-产出，长度够、无模板标记 → 判"实质文件"。
+      但它是需求，不是交付物。
+    判据：归一化后与 00-需求 里任一文件的内容相同。
+    """
+    me = "\n".join(l.strip() for l in txt.replace("\r\n", "\n").split("\n") if l.strip())
+    if not me:
+        return False
+    req = root / "00-需求"
+    if not req.is_dir():
+        return False
+    for f in req.rglob("*"):
+        if not f.is_file() or f.name in ("README.md", "SKIP.md"):
+            continue
+        try:
+            other = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        them = "\n".join(l.strip() for l in other.replace("\r\n", "\n").split("\n") if l.strip())
+        if them and me == them:
+            return True
+    return False
+
+
+def _is_template_copy(txt: str) -> bool:
+    """这个文件是不是"模板原件"（含只删了标记的版本）？"""
+    if TEMPLATE_MARK in txt:
+        return True
+    return _norm_tpl(txt) == _TPL_NORM
+
+
+def _dir_touched(root: Path) -> list[str]:
+    """六个子目录里**非模板、非 README/SKIP** 的文件（不论长短）。
+
+    为什么不用 _real_in（乙 2026-12-15 检查单 B4 发现）：
+      _real_in 带「去空白后 ≥40 字」的门槛，那是判"是不是实质交付物"的标准，
+      **不是"这个目录有没有被人动过"的标准**。
+      实测：旧目录里放一个 9 字节的 note.txt（内容"已改 A"），
+      _real_in 看不到它 → 判"空壳" → 允许覆盖真实工作目录。
+      短记录也是历史，不能因为短就当没有。
+    """
+    out = []
+    for d in WORKDIRS:
+        sub = root / d
+        if not sub.is_dir():
+            continue
+        # 递归扫：证据常放在 03-记录/evidence/ 这类子目录
+        # （乙 2026-12-15 检查单 B5：原来只扫第一层，导致"唯一证据在嵌套目录"被判空壳）
+        for f in sub.rglob("*"):
+            if not f.is_file() or f.name in ("README.md", "SKIP.md"):
+                continue
+            # ⚠️ 这里不能加"按文件大小短路"的优化。
+            # 踩过的坑（研究员 2026-12-15 P0-B 复核，场景2）：
+            #   我一度加过「大小与产出模板差太远就直接当有内容」，结果
+            #   BRIEF.md（898 字节，含 TEMPLATE_MARK）被跳过读取 → 判成实质文件
+            #   → 一个只有原生模板的目录被报「6 个实质文件」→ 正常迁移被误拒。
+            #   **性能优化不能绕过正确性判据。** 实测 300 文件全读也只有 91ms。
+            try:
+                txt = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if _is_template_copy(txt):
+                continue
+            out.append(str(f))
+    return out
+
+
+def _dir_has_real(root: Path) -> int:
+    """目录被"动过"的证据数量（短记录也算）。见 _dir_touched 的说明。"""
+    return len(_dir_touched(root))
+
+
+def _decide_binding(n: dict | None, root: Path) -> tuple[str, str]:
+    """判断这次 work-init 能不能写 workdir。
+
+    返回 (决定, 说明)。决定取值：
+      "allow"   允许写（首次登记 / 空壳覆盖 / 幂等）
+      "conflict" 拒绝：旧目录有实质内容且新位置不同        → exit 14
+      "lost"    拒绝：已绑定但旧目录失联                    → exit 15
+      "adopt"   拒绝：未绑定但目标目录已有内容，需 --adopt   → exit 14
+    """
+    if not n:
+        # 节点还没建（work-init 不建节点）。目标若已有内容，需要人确认是补登记还是新建。
+        if _dir_has_real(root) > 0:
+            return "adopt", "目标目录已有 %d 个实质文件，但账本里还没有这个节点" % _dir_has_real(root)
+        return "allow", "新登记（节点尚未创建）"
+
+    old = n.get("workdir")
+    if not old:
+        # 已绑定标记为 None：可能是 2026-12-11 之前建的节点。
+        if _dir_has_real(root) > 0:
+            return "adopt", "目标目录已有 %d 个实质文件，但账本没登记 workdir" % _dir_has_real(root)
+        return "allow", "新登记"
+
+    oldp = Path(old)
+    if not oldp.is_dir():
+        # 已绑定但失联 —— 甲的反例就在这里。不能当"不存在就允许"。
+        return "lost", "登记的目录已失联：%s" % old
+
+    if str(oldp) == str(root):
+        return "allow", "幂等：目标与登记一致"
+
+    cnt = _dir_has_real(oldp)
+    if cnt == 0:
+        return "allow", "旧目录只有模板/空壳，允许改登记：%s → %s" % (old, root)
+    return "conflict", "旧目录有 %d 个实质文件：%s（新目标 %s）" % (cnt, old, root)
+
+
+def _phase_of(a) -> str | None:
+    """显式 --phase 优先；只给 --strict 视为交付验收；都没给 = 旧行为（None）。
+
+    ⚠️ --strict 与 --phase draft_review 同时给是**矛盾组合**，必须拒绝。
+    踩过的坑（研究员 2026-12-15 独立复核发现）：
+      原先"显式 phase 优先"，于是 `--strict --phase draft_review` 会静默走送审、
+      退出 0，用户以为收工通过了。这是**用静默覆盖代替报错**。
+    """
+    ph = getattr(a, "phase", None)
+    st = getattr(a, "strict", False)
+    if ph and st and ph != "delivery_acceptance":
+        raise ValueError(
+            "--strict 表示交付验收，与 --phase %s 矛盾。"
+            "要送审就只写 --phase draft_review；要收工就写 --strict 或 --phase delivery_acceptance。" % ph)
+    if ph:
+        return ph
+    return "delivery_acceptance" if st else None
+
+
 def cmd_work_check(a) -> int:
     """检查工作目录是否完整。缺哪一项就拒绝收工。"""
+    try:
+        phase = _phase_of(a)
+    except ValueError as ex:
+        return die(2, "[拒绝] %s" % ex)
+    d = jload(STATE, {"nodes": {}})
+    n = d.get("nodes", {}).get(a.node) or {}
+    skip_ok = set(n.get("skip_ok") or [])
+    no_skip = ([x for x in NO_SKIP_DEFAULT if x not in skip_ok]
+               if phase == "delivery_acceptance" else [])
+
     root = _workdir(a.node, Path(a.base) if a.base else None)
     print(f"# 工作目录完整性 · {a.node}\n")
     if not root.is_dir():
@@ -1145,25 +1493,14 @@ def cmd_work_check(a) -> int:
             print(f"{name:12} {'缺失':8} {spec['放什么']}")
             missing.append(name)
             continue
-        files = [f for f in sub.iterdir()
-                 if f.is_file() and f.name != "README.md"]
-        # 判定「实质内容」的唯一依据：**没有模板标记**
-        # 踩过的坑：第一版用「字数 > 60 且不含'待补充'」，结果模板自己就满足条件，
-        # 空目录被判成"已填满"，闸门形同虚设。标记法没有这个问题。
-        real = []
-        for f in files:
-            try:
-                txt = f.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if TEMPLATE_MARK in txt:
-                continue
-            if len(txt.strip()) < 40:
-                continue
-            real.append(f)
+        # 判定「实质内容」：见 _real_in（唯一判据，含两次踩坑记录）
+        real = _real_in(sub, root)
         skip = (sub / "SKIP.md").exists()
         if real:
             print(f"{name:12} {'✓':8} {len(real)} 个实质文件")
+        elif skip and name in no_skip:
+            print(f"{name:12} {'✗ 不许跳':8} 交付验收阶段必须有实质产物（契约 skip_ok 未放行）")
+            empty.append(name)
         elif skip:
             print(f"{name:12} {'⊘ 跳过':8} 有 SKIP.md")
         else:
@@ -1172,6 +1509,40 @@ def cmd_work_check(a) -> int:
 
     bad = missing + empty
     print()
+
+    # ── 状态与阶段闸门（P0-A）
+    #
+    # 顺序很重要：状态闸门必须在缺项判定之前。
+    # 理由（甲 2026-12-15 发现）：投毒节点的 04/05 都只有 SKIP、状态又是 review，
+    # 如果先判缺项会拿到 exit 4，掩盖了「未批准就不该收工」这个更根本的问题。
+    st = n.get("state")
+    if phase == "delivery_acceptance" and st != "active":
+        print(f"✗ 契约状态是 {st!r}，不是 active —— 未批准的契约不存在「交付验收」。")
+        print(f"  还在起草/送审：work-check {a.node} --phase draft_review")
+        return 12
+    if phase == "draft_review":
+        if st not in ("draft", "review"):
+            print(f"✗ 契约状态是 {st!r}；draft_review 只适用于 draft/review。")
+            return 12
+        if bad:
+            print(f"✗ 送审材料不全：{len(bad)} 项（{', '.join(bad)}）")
+            return 4
+        #
+        # 送审的底线：需求与契约必须有实质内容，不能用 SKIP 代替。
+        # 踩过的坑（乙 2026-12-15 检查单 A10 发现）：
+        #   00-需求 / 01-契约 只放 SKIP.md 时，原来仍报「送审材料齐全，可以送审」。
+        #   一个连"要做什么"都没写清的节点，没有资格进入送审。
+        #   这与 delivery_acceptance 的 no_skip 不同：那边可以用契约 skip_ok 豁免，
+        #   这边是**无条件底线**——需求与契约本身就是送审的对象。
+        core_missing = [d for d in ("00-需求", "01-契约")
+                        if not _real_in(root / d, root)]
+        if core_missing:
+            print(f"✗ 送审底线不满足：{', '.join(core_missing)} 没有实质内容"
+                  f"（SKIP.md 不能代替需求与契约本身）")
+            return 4
+        print("✓ 送审材料齐全，可以送审。（这不等于可以收工：收工走 --strict）")
+        return 0
+
     if bad:
         print(f"✗ 不完整：{len(bad)} 项（{', '.join(bad)}）")
         print("\n判定：**这一轮还不算完成。**")
@@ -1179,22 +1550,63 @@ def cmd_work_check(a) -> int:
         return 4
 
     # ── 举证闸门：有事实断言但没登记证据 → 不许收工
-    d = jload(STATE, {"nodes": {}})
-    n = d.get("nodes", {}).get(a.node) or {}
+    # （d / n 已在函数开头加载，这里不重复 jload）
     claims = n.get("claims") or []
+    #
+    # ⚠️ 这里必须三分类，不能二分类。
+    # 踩过的坑（乙 2026-12-15 检查单 A8 发现）：
+    #   原来 facts 只收 kind==fact 且 matched，
+    #   no_ev 只收 kind!=fact —— 于是「kind=fact 但 matched=False」两边都不收，
+    #   直接从统计里蒸发。实测：1 条有据 + 1 条 fact未命中 → 报「有据 1｜无据 0」并放行。
+    #   那条未命中的事实断言本该是被拦住的那一条。
     facts = [c for c in claims if c.get("kind") == "fact" and c.get("matched")]
+    missed = [c for c in claims if c.get("kind") == "fact" and not c.get("matched")]
     no_ev = [c for c in claims if c.get("kind") != "fact"]
 
-    print(f"\n结论台账：有据 {len(facts)} 条｜无据 {len(no_ev)} 条")
+    print(f"\n结论台账：有据 {len(facts)} 条｜无据 {len(no_ev)} 条"
+          + (f"｜**事实断言未命中 {len(missed)} 条**" if missed else ""))
+    if missed:
+        print("\n✗ 以下事实断言**跑过命令但没命中期望值**，不能当结论用：")
+        for i, c in enumerate(missed[:8], 1):
+            print(f"  {i}. {c.get('text','')[:74]}")
+        print("\n  这比「没登记证据」更严重：它登记了证据，但证据不支持结论。")
+
     if no_ev:
         print("\n⚠ 以下结论**没有可复现依据**，只能当参考，不能当结论用：")
         for i, c in enumerate(no_ev[:8], 1):
             print(f"  {i}. {c['text'][:74]}")
         print("\n  要用它们下判断，先补证据：")
         print('    claim <node> --text "<结论>" --verify "<命令>" --expect "<必须出现的片段>"')
-        if a.strict:
-            print("\n  --strict：有未举证结论 → 不许收工。")
+        # 这里必须用解析后的 phase，不能只看 a.strict。
+        # 踩过的坑（研究员 2026-12-15 独立复核发现）：
+        #   同一个节点、1 条有据 + 1 条无据，
+        #   `--strict` 返回 5，`--phase delivery_acceptance` 却返回 0 —— 
+        #   因为这里判的是 a.strict，而 --phase 不设 a.strict。
+        #   同一业务决定用了两份判据，正是本项目要消除的老问题。
+        if phase == "delivery_acceptance":
+            print("\n  交付验收：有未举证结论 → 不许收工。")
             return 5
+
+    # 事实断言跑了命令但没命中 —— 比「没登记证据」更严重，必须拦。
+    # （乙 2026-12-15 检查单 A8：原来这条会从统计里蒸发，直接放行）
+    if missed and phase == "delivery_acceptance":
+        print("\n  交付验收：有事实断言未命中 → 不许收工。")
+        return 5
+
+    # ── 零有据结论闸门（P0-A 改点 ④）
+    #
+    # 为什么加（研究员 2026-12-15 的外部调研）：
+    #   外部证据支持「先约定完成判据」，不支持「让 Agent 提交更多材料就能证明完成」。
+    #   SWE-bench 的判据名单在评测方手里，τ-bench 看业务终态，OPA 正反例共用被测策略。
+    #   而 ACAS 的 claim 命令和执行方自己写 —— 所以「零断言」绝不能放行。
+    #
+    # 边界（甲 A-R4）：一条命中的事实断言只能满足「最低门槛」，
+    #   不能证明所有 done_when 都被覆盖。这不是完整验收系统，只是堵住「零断言」。
+    if phase == "delivery_acceptance" and not facts:
+        print("\n✗ 交付验收：结论台账 0 条有据结论。")
+        print("  「没发现失败」不等于「证明了成功」。至少登记 1 条：")
+        print('    claim <node> --text "<结论>" --verify "<只读命令>" --expect "<片段>"')
+        return 13
 
     # ── 跳过清单（用户 2026-12-06：做不了的可以跳过留档）
     skips = n.get("skipped") or []
@@ -1209,7 +1621,17 @@ def cmd_work_check(a) -> int:
         print(f"\n  这些不是失败 —— 是「做不了，记一笔，继续做下一件」。")
         print(f"  收工时抄进 05-验收/REVIEW.md 的未闭环清单。")
 
-    print("✓ 六项齐全，可以收工。")
+    # 文案必须区分「结构齐全」与「验收通过」（乙 2026-12-15 检查单 A14）。
+    # 踩过的坑：裸命令（无 --strict 无 --phase）对 review 状态、0 条 claim 的节点
+    # 也打印「可以收工」，误导人以为已经验收过。
+    # 这里不改退出码（向后兼容），只改文案说清它只查了结构。
+    if phase == "delivery_acceptance":
+        print("✓ 六项齐全，结论台账有据；**交付验收通过**。")
+    elif phase == "draft_review":
+        print("✓ 六项齐全，**可以送审**（不等于可以收工）。")
+    else:
+        print("✓ 六项齐全（**只查了结构**）。")
+        print("  这不是验收结论：验收要 `--strict`（须 active、04/05 不许只放 SKIP、须≥1 条有据结论）。")
     return 0
 
 
@@ -1434,6 +1856,13 @@ def cmd_contract_draft(a) -> int:
 
     paths = _list_arg(a.paths, ",")
     done = _list_arg(a.done)
+    # skip_ok：交付验收时允许只放 SKIP.md 的目录（P0-A）。
+    # 只认 WORKDIRS 里的目录名，写错（如 04-产品）直接拒绝，不静默忽略。
+    skip_ok = _list_arg(getattr(a, "skip_ok", None), ",")
+    bad_ok = [x for x in skip_ok if x not in WORKDIRS]
+    if bad_ok:
+        return die(2, f"[拒绝] --skip-ok 不认识：{', '.join(bad_ok)}",
+                   f"       只接受：{', '.join(WORKDIRS)}")
     clauses = {}
     for key in ("strict", "advisory", "ignored"):
         items = []
@@ -1447,6 +1876,7 @@ def cmd_contract_draft(a) -> int:
         "rationale": a.rationale or "", "risks": a.risks or "",
         "assumptions": _list_arg(a.assume), "out_of_scope": _list_arg(a.out_of_scope),
         "author": a.author or "executor", "drafted_at": now(),
+        "skip_ok": skip_ok,
         # 关键：起草完必须回到 draft。否则"改了内容但状态还 active"会绕过用户批准。
         "state": "draft",
         "confirmed_at": None,
@@ -4053,6 +4483,10 @@ def cmd_contract_show(a) -> int:
     print("\n## 完成判据")
     for i, x in enumerate(n.get("done_when") or [], 1):
         print(f"  {i}. {x}")
+    if n.get("skip_ok"):
+        print("\n## 收工时允许只放 SKIP.md 的目录")
+        for x in n["skip_ok"]:
+            print(f"  - {x}")
     c = n.get("clauses") or {}
     for k in ("strict", "advisory", "ignored"):
         items = c.get(k) or []
@@ -4467,6 +4901,8 @@ def main() -> int:
     p.add_argument("--risks", help="主要风险")
     p.add_argument("--assume", help="我做的假设，| 分隔")
     p.add_argument("--out-of-scope", dest="out_of_scope", help="明确不做的事")
+    p.add_argument("--skip-ok", dest="skip_ok", default=None,
+                   help="收工时允许只放 SKIP.md 的目录，逗号分隔（只认 00-需求…05-验收）")
     p.add_argument("--strict", help="🔴条款：| 串或文件，可写 正文::理由")
     p.add_argument("--advisory", help="🟡条款：同上")
     p.add_argument("--ignored", help="⚪条款：同上")
@@ -4589,13 +5025,24 @@ def main() -> int:
     p = sub.add_parser("work-init", help="建工作目录骨架（需求/契约/协作/记录/产出/验收）")
     p.add_argument("node")
     p.add_argument("--base", default=None, help="根目录（默认当前目录）")
+    p.add_argument("--rebind", action="store_true",
+                   help="改绑已登记的工作目录（必须配 --by-user 和 --why）")
+    p.add_argument("--by-user", dest="by_user", action="store_true",
+                   help="确认这次改绑是人做的决定")
+    p.add_argument("--why", default=None, help="为什么改绑（如「整盘迁移 C:→H:」）")
+    p.add_argument("--adopt", action="store_true",
+                   help="确认「目录已有内容但账本没登记」时，就地补登记而不是新建")
     p.set_defaults(fn=cmd_work_init)
 
     p = sub.add_parser("work-check", help="查工作目录完整性（缺项拒绝收工）")
     p.add_argument("node")
     p.add_argument("--base", default=None)
     p.add_argument("--strict", action="store_true",
-                   help="有未举证的结论时也拒绝收工（exit=5）")
+                   help="收工检查（= --phase delivery_acceptance）：须 active、04/05 不许只放 SKIP、须≥1 条有据结论")
+    p.add_argument("--phase", choices=["draft_review", "delivery_acceptance"], default=None,
+                   help="draft_review=送审前（允许 SKIP、不要求举证，退出 0 不等于可收工）；"
+                        "delivery_acceptance=收工（须 active、04/05 不许只放 SKIP、须≥1 条有据结论）。"
+                        "只给 --strict 等于 delivery_acceptance")
     p.set_defaults(fn=cmd_work_check)
 
     p = sub.add_parser("claim", help="登记一条结论（事实断言必须当场跑证据命令）")
