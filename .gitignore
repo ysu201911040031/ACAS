@@ -19,3 +19,9 @@ trust.json
 
 # 工作目录：orchestrate work-init 建的，含真实任务产物，按需单独管理
 work/
+
+# 运行日志：监控器持续追加，会无限增长，不是源码
+# 2026-12-15 补：monitor.log 被误提交过一次（c8cd8fa 里 12546 行），
+# 加进来防止再次跟进。文件本身保留在磁盘，只是不进版本控制。
+monitor.log
+*.monitor.log
