@@ -177,3 +177,23 @@ python scripts/orchestrate.py claim <节点> \
 
 ---
 
+---
+
+## 证据分级：这一页为什么大多是 A，而别的研究页是 C
+
+**这一页和 `research-six-projects` / `research-os-lessons` 最大的不同：
+这里讲的全是 ACAS 自己已经实现的机制，不是转录别人。**
+
+| 内容 | 等级 | 怎么核 |
+|---|:---:|---|
+| 状态分三层（`layers`） | **A** | `orchestrate.py layers <节点>` 直接能跑 |
+| 条款分三档 | **A** | `orchestrate.py strictness` 直接能打 |
+| 违反🟡要三条证据 + 多方商讨 | **A** | `node-advisory-break` 的校验逻辑可读 |
+| 分数是授权阈值（80/60/40/0） | **A** | `orchestrate.py trust` 能查，guard 里真拦 |
+| `propose --auto-adopt` 的三个条件 | **A** | 源码可读：只增路径 / 写清 `--why` / 不含删除 |
+
+**唯一的 B 级**：「这两个机制真的好用」—— 那是**判断**，不是事实。
+本页只证明「机制在跑」，不证明「机制有收益」。收益要靠 `metric-score` 的 S5 去测。
+
+> **判据**：**「机制存在」和「机制有效」是两件事。**
+> 本页给的是前者（A 级）；后者还没数据，不能混说。
