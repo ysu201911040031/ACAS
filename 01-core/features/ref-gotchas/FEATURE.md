@@ -594,6 +594,10 @@ blocked = (r.returncode != 0) and is_the_gate_i_am_testing(r.stderr)
 
 **要不要修、怎么修，单独评估。** 不在修别的问题时顺带改。
 
+> **2026-12-15 已单独评估** → `CLAIM-GATE-评估.md`（同目录）。
+> 结论：漏洞仍在（实测 draft 下 `claim exit=0`）；加闸门**不会误拦**现有用法（active 后正常放行，无测试依赖 draft 下 claim）；
+> 建议加 `exit=6` + `--no-contract-gate` 留痕后门。**评估完成，未实施。**
+
 ---
 
 ## 第十组：**这份台账自己**也会骗人（2026-12-15）
