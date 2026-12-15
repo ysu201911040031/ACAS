@@ -1,0 +1,423 @@
+# 《实施方案》：P0-A 与 P0-B
+
+到目前为止只读了文件，没有改代码，也没有写任何文件。
+
+## 先停一下：基线和你给的不一致，需要你先拍板
+
+你给的基线是「未提交只有 `discussion/`」。实测如下：
+
+```
+$ git status --short
+ M 01-core/scripts/orchestrate.py
+?? discussion/
+$ git diff --stat
+ 01-core/features/ref-commands/FEATURE.md |  8 +++++++
+ 01-core/scripts/orchestrate.py           | 38 ++++++++++++++++++++++++++++++++
+$ ls -la --time-style=long-iso 01-core/scripts/orchestrate.py
+-rwxr-xr-x 1 zhang 197121 215316 2026-12-14 23:49 orchestrate.py
+```
+
+这 38 行不是我改的。修改时间是 23:49，晚于本轮开始的 23:43，说明**另一个会话或另一个人正在同时改这个文件**，同时还改了 `ref-commands/FEATURE.md`。
+
+改动内容是在 `cmd_work_check` 里插了一段「契约判据核对」：`--strict` 下如果「有 done_when 但 0 条 claim」，就 `return 11`。它实际上已经部分覆盖了 P0-A 的改点 ④。现在的效果：
+
+```
+$ ... work-check system-status-cards --strict; echo EXIT=$?
+✗ 契约有 7 条完成判据，但**一条认领都没有**： …
+--strict：有完成判据但零认领 → 不许收工。
+EXIT=11          ← HEAD 版本是 0
+```
+
+这带来三个直接后果：
+1. 你验收表里「`system-status-cards` 改后应 exit ≠ 0」这一条，**改之前就已经成立了**，不能再拿它当我修复生效的证据。下面的方案把它换成了能区分的用例。
+2. 如果对方还在写，我一写回就会互相覆盖。这正是 AGENTS §13 禁止的「写操作并行不分文件」。
+3. 无回归的对照基线，必须定成「含这 38 行的工作副本」还是「HEAD」，需要你定。
+
+**在你确认之前我不会动 orchestrate.py。** 下面的方案以当前工作副本为基线（行号也按工作副本），并与那 38 行兼容：保留它，不删它。
+
+---
+
+## P0-A 实施方案：work-check 语义分裂
+
+### 改哪里
+
+`cmd_work_check`（1130 起）有四处要改：
+- 1132–1137：入口和「目录不存在」的分支。
+- 1148–1149：`files = [... if f.is_file() and f.name != "README.md"]`。SKIP.md 被算进了实质文件，这就是 R2 E3 里 02/04/05 显示 ✓ 的原因。
+- 1164–1171：`skip = …; if real: ✓ elif skip: ⊘ else: 空`。`⊘` 不进 `empty`，所以跳过天然不算失败。
+- 1181–1186：举证闸门。只拦「无据」，不拦「零断言」。
+- 解析器 4632–4637：`work-check` 的参数。
+
+### 改成什么
+
+**1）新增两个模块级定义。** 放在 `cmd_work_check` 前面，P0-B 也会复用：
+
+```python
+# 交付验收阶段默认不许 SKIP 的目录；契约可用 skip_ok 按节点放行（见下）
+NO_SKIP_DEFAULT = ("04-产出", "05-验收")
+
+
+def _real_in(sub: Path) -> list:
+    """sub 里的实质文件：非 README/SKIP、无模板标记、去空白后 ≥40 字。
+    work-check 与 work-init 的绑定保护共用这一份判据，不许各写一份。"""
+    real = []
+    if not sub.is_dir():
+        return real
+    for f in sub.iterdir():
+        if not f.is_file() or f.name in ("README.md", "SKIP.md"):
+            continue
+        try:
+            txt = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if TEMPLATE_MARK in txt or len(txt.strip()) < 40:
+            continue
+        real.append(f)
+    return real
+
+
+def _phase_of(a) -> str | None:
+    """显式 --phase 优先；只给 --strict 视为交付验收；都没给 = 旧行为（None）。"""
+    if getattr(a, "phase", None):
+        return a.phase
+    return "delivery_acceptance" if a.strict else None
+```
+
+**2）`cmd_work_check` 开头。** 把 state 的读取从 1182 行提到最前面：
+
+```python
+def cmd_work_check(a) -> int:
+    """检查工作目录是否完整。缺哪一项就拒绝收工。"""
+    d = jload(STATE, {"nodes": {}})
+    n = d.get("nodes", {}).get(a.node) or {}
+    phase = _phase_of(a)
+    skip_ok = set(n.get("skip_ok") or [])
+    no_skip = ([x for x in NO_SKIP_DEFAULT if x not in skip_ok]
+               if phase == "delivery_acceptance" else [])
+
+    root = _workdir(a.node, Path(a.base) if a.base else None)
+    print(f"# 工作目录完整性 · {a.node}" + (f"  [{phase}]" if phase else "") + "\n")
+    if not root.is_dir():
+        ...（这里是 P0-B 的 1136 改动，P0-A 不动这几行）
+```
+
+**3）目录循环里的 1148–1171，替换为：**
+
+```python
+        real = _real_in(sub)
+        skip = (sub / "SKIP.md").exists()
+        if real:
+            print(f"{name:12} {'✓':8} {len(real)} 个实质文件")
+        elif skip and name in no_skip:
+            print(f"{name:12} {'✗ 不许跳':8} 交付验收阶段必须有实质产物（契约 skip_ok 未放行）")
+            empty.append(name)
+        elif skip:
+            print(f"{name:12} {'⊘ 跳过':8} 有 SKIP.md")
+        else:
+            print(f"{name:12} {'空':8} {spec['放什么']}")
+            empty.append(name)
+```
+
+**4）在 `if bad: … return 4` 之后、举证闸门之前，插入状态和阶段闸门：**
+
+```python
+    st = n.get("state")
+    if phase == "delivery_acceptance" and st != "active":
+        print(f"\n✗ 契约状态是 {st!r}，不是 active —— 未批准的契约不存在「交付验收」。")
+        print(f"  还在起草/送审：work-check {a.node} --phase draft_review")
+        return 12
+    if phase == "draft_review":
+        if st not in ("draft", "review"):
+            print(f"\n✗ 契约状态是 {st!r}；draft_review 只适用于 draft/review。")
+            return 12
+        print("\n✓ 送审材料齐全，可以送审。（这不等于可以收工：收工走 --strict）")
+        return 0
+```
+
+**5）删除原 1182–1183 两行**（`d = jload…`、`n = …`），因为已经提到了开头。
+
+**6）零断言闸门（改点 ④）。** 放在那 38 行的 `done_when` 闸门之后、「跳过清单」之前：
+
+```python
+    if phase == "delivery_acceptance" and not facts:
+        print("\n✗ 交付验收：结论台账 0 条有据结论。")
+        print("  「没发现失败」不等于「证明了成功」。至少登记 1 条：")
+        print('    claim <node> --text "<结论>" --verify "<只读命令>" --expect "<片段>"')
+        return 13
+```
+
+**7）解析器。** 在 `work-check` 的参数里加：
+
+```python
+    p.add_argument("--phase", choices=["draft_review", "delivery_acceptance"], default=None,
+                   help="draft_review=送审前（允许 SKIP，不要求举证）；"
+                        "delivery_acceptance=收工（04/05 不许 SKIP、须 active、须≥1 条有据结论）。"
+                        "只给 --strict 等于 delivery_acceptance")
+```
+
+**8）`skip_ok` 由谁写入：目前没有任何命令会写这个字段。** 我建议给 `contract-draft` 加一个 `--skip-ok "05-验收"` 参数，写进 `n["skip_ok"]`，跟随契约一起被用户 active 批准。但这一步扩到了 `contract-draft`，**需要你确认**，见文末第 3 条。
+
+### 会引入什么新行为
+
+**不带 `--strict` 和 `--phase` 时（旧行为路径）：**
+- exit 码不变。
+- 有一个显示变化：只有 SKIP.md 的目录，原来显示「✓ 1 个实质文件」，现在显示「⊘ 跳过」。system-status-cards 的 02、04、05 都会这样变。它们不进 `bad`，所以 exit 不变。
+
+**`--strict` 的语义变了，现在等于 `delivery_acceptance`：**
+- 状态不是 active → exit 12。system-status-cards（review）会从 11 变成 12，因为先命中状态闸门。
+- 04/05 只有 SKIP 且契约没放行 → exit 4。
+- 0 条有据结论 → exit 13。
+- **凡是对 draft/review 节点跑 `--strict` 的现有调用，都会改为失败。** 文档和脚本里的用法需要同步，这超出了 P0-A 的文件范围，见风险 1。
+
+**新增 `--phase draft_review`：** 用于 draft/review 节点送审，材料齐了就 exit 0，提示文案明确写「不等于可以收工」。
+
+**qss-cctabs-style：** 状态 active，04/05 有实质文件，4 条 fact。所以 `--strict` 仍应 exit 0、输出不变。需要实测，见下文 A6。
+
+### 怎么验证
+
+所有投毒用例都在临时沙箱里跑，**不碰真 state.json**。`STATE = HERE/"state.json"` 是相对脚本位置的，所以把脚本和 state 一起复制到 `/tmp` 下，用这份副本跑，它就只读写副本旁边的 state。
+
+```bash
+T=/tmp/acas-p0a                       # 动手前先 echo 一次确认这个路径
+mkdir -p "$T/scripts" "$T/base"
+cp 01-core/scripts/orchestrate.py 01-core/scripts/state.json "$T/scripts/"
+sha256sum 01-core/scripts/state.json > "$T/real-state.sha"   # 最后要求不变
+# 在副本 state 里加 poison 节点：review、claims=[]、done_when=[]、workdir=$T/base/work/poison
+# done_when 故意置空，是为了绕开那 38 行的闸门，单独测改点 ④
+# 用 python -I 脚本只改 $T/scripts/state.json
+# 建六个目录，每个放 SKIP.md（≥40 字）；04-产出 另放一份去掉 TEMPLATE_MARK 行的模板（311 B）
+```
+
+| # | 场景 | 命令 | 改前（工作副本）期望 | 改后期望 |
+|---|---|---|---|---|
+| A1 | 投毒：六目录全 SKIP + 去标记模板 + review + 0 claim | `python $T/scripts/orchestrate.py work-check poison --base $T/base --strict` | exit 0（红：这就是 bug） | **exit 12**，「不是 active」 |
+| A2 | 同上，状态改为 active | 同上 | exit 0 | **exit 4**，`05-验收 ✗ 不许跳`（04 被去标记模板骗过，见风险 3） |
+| A3 | active，05 放实质文件，0 claim | 同上 | exit 0 | **exit 13** |
+| A4 | 反例甲：调研节点 `skip_ok=["05-验收"]`，05 只有 SKIP，1 条 fact | 同上 | exit 0 | **exit 0**，05 显示 ⊘ |
+| A5 | 送审：poison 为 review，`--phase draft_review` | `… --phase draft_review` | （参数不存在，exit 2） | exit 0，「可以送审」 |
+| A6 | 无回归：qss，非 strict 与 strict 各一次 | 真仓库只读：`… work-check qss-cctabs-style [--strict] > after.txt` | 改前先存 `before.txt` | `diff before.txt after.txt` 为空，exit 都是 0 |
+| A7 | system-status-cards --strict | 真仓库只读 | 11 | 12 |
+| A8 | 抽查验证器（AGENTS §4） | 在 `$T` 副本里把 `return 12` 改成 `pass`，重跑 A1 | — | A1 必须变回 exit 0。验证完再拷回干净副本 |
+| A9 | 真 state 未被动过 | `sha256sum -c $T/real-state.sha` | — | OK |
+
+### 我判断的风险
+
+1. **`--strict` 被重新定义。** 有人在 draft 节点上跑 `--strict` 当「草案质检」用的话，会突然拿到 exit 12。我没有 grep 过 `01-core/features/*`、`check_*.py` 里有没有这种调用。改之前我先 grep 一遍报给你；如果有，要么同步文档（不在本轮许可范围），要么只在显式 `--phase` 时才启用新语义。
+2. **去标记模板的绕过仍然在。** A2 里的 04 就是被这个骗过的：删掉一行 `TEMPLATE_MARK` 就能变成「实质文件」。P0-A 的四个改点都不涉及它，我也不在本轮扩大范围去修。必须记录为已知残留。
+3. **exit 码 12 和 13 是新分配的。** 我只确认了 3/4/5/6/9/10/11 在用，**还没有 grep 全量的 `die(`/`return N`**。动手前要核实没有冲突，`ref-commands` 的退出码表也会因此再次过期。
+4. **`_real_in` 合并了判据，同时把 SKIP.md 排除出实质文件**，这会改变 work-init 统计「有内容」的结果。原来 1095 行的判据只排除 README、不看 40 字。P0-B 要复用它，口径会有轻微变化，所以我把它放进 P0-A 一起验。
+
+### 我怎么处理那个反例（甲：纯调研节点没有 05-验收）
+
+禁用清单不写死：`no_skip = NO_SKIP_DEFAULT − n["skip_ok"]`。A4 就是这个反例的回归用例。
+
+放行写在契约里，所以必须经过用户 active 批准，执行方不能在工作目录里自己放一个文件就放行。前提是 `skip_ok` 有写入渠道（见文末第 3 条）。没有写入渠道的话，这个反例仍然成立，**P0-A 就算没做完**。
+
+---
+
+## P0-B 实施方案：work-init 绑定保护
+
+### 改哪里
+
+- `cmd_work_init` 1059–1086：1060 行 `ensure_workdir` 先建骨架，1077–1080 再无条件覆盖。
+- `ensure_workdir` 991：给目录写节点身份标记。
+- `cmd_work_check` 1134–1137：「先跑 work-init」的提示。
+- `cmd_contract_active` 1669：`n["workdir"] = str(root)`。
+- 解析器 4627–4630。
+
+### 我对决议规则 ① 的修正（需要你认可）
+
+决议的规则 ① 是「旧目录不存在 → 允许」。**这条恰好就是反例甲**：移动盘没插时 `is_dir()` 为 False，命中 ①，静默改写。所以我的实现把它改成：
+
+- 旧值为 None → 允许，并打印「新登记」。
+- 旧目录不可达 → **拒绝**。提示「插盘后重跑」，或者由用户走 `--rebind --by-user --why` 做失联恢复。
+
+这样反例甲不会静默发生，反例乙（整盘迁移、旧目录已删）也不会永久阻塞，可以走失联恢复。
+
+### 改成什么
+
+```python
+WORKDIR_MARK = ".acas-node.json"     # 工作目录根上的节点身份标记
+
+
+def _mark_owner(root: Path) -> str | None:
+    try:
+        return json.loads((root / WORKDIR_MARK).read_text(encoding="utf-8")).get("node")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _same_path(x, y) -> bool:
+    return os.path.normcase(os.path.abspath(str(x))) == os.path.normcase(os.path.abspath(str(y)))
+
+
+def _bind_check(node: str, old, new: Path, rebind: bool, by_user: bool):
+    """登记目录变更前的判定。必须在 ensure_workdir（会建骨架）之前调用。
+    返回 (允许, 提示行)。"""
+    if not old:
+        return True, [f"新登记：{new}"]
+    if _same_path(old, new):
+        return True, []
+    owner = _mark_owner(new)
+    if owner is not None and owner != node:
+        return False, [f"[拒绝] 目标目录的身份标记属于节点 {owner!r}，不是 {node!r}（_fsafe 撞名？）",
+                       f"       {new / WORKDIR_MARK}"]
+    oldp = Path(old)
+    if not oldp.is_dir():
+        if rebind and by_user:
+            return True, [f"失联恢复（用户确认）：{old} → {new}"]
+        return False, [f"[拒绝] 已登记目录不可达：{old}",
+                       "       可能：移动盘未插 / 网络盘断开 / 已迁移或删除。",
+                       "       盘没插 → 插上后重跑，**不要改登记**。",
+                       f"       确已迁移 → 用户执行：work-init {node} --base <新根> --rebind --by-user --why \"…\""]
+    real = sum(len(_real_in(oldp / name)) for name in WORKDIRS)
+    if real == 0:
+        return True, [f"覆盖旧登记（旧目录只有模板）：{old} → {new}"]
+    if rebind and by_user:
+        return True, [f"迁移（用户确认）：{old}（{real} 个实质文件）→ {new}"]
+    return False, [f"[拒绝] 已登记目录有 {real} 个实质文件：{old}",
+                   f"       本次按 cwd/--base 推出的是：{new}",
+                   "       在错误目录下运行了？→ cd 到正确根目录或加 --base",
+                   f"       真要迁移 → work-init {node} --base <新根> --rebind --by-user --why \"…\""]
+```
+
+`cmd_work_init` 的开头改成这样：**先判定，再建骨架**。
+
+```python
+def cmd_work_init(a) -> int:
+    base = Path(a.base) if a.base else None
+    target = _workdir(a.node, base)                     # 只拼路径，不建
+    d = jload(STATE, {"nodes": {}})
+    n = (d.get("nodes") or {}).get(a.node)
+    pend = d.get("_pending_workdir") or {}
+    old = n.get("workdir") if n is not None else pend.get(a.node)
+    if a.rebind and not a.by_user:
+        return die(6, "[拒绝] --rebind 必须由用户确认：加 --by-user")
+    if a.rebind and not a.why:
+        return die(9, "[拒绝] --rebind 必须写 --why（为什么迁移、旧目录现在在哪）")
+    ok, msgs = _bind_check(a.node, old, target, a.rebind, a.by_user)
+    if not ok:
+        return die(7, *msgs)
+    root = ensure_workdir(a.node, base, quiet=True)
+    for m in msgs:
+        print(m)
+    print(f"OK  工作目录：{root}\n")
+    changed = bool(old) and not _same_path(old, root)
+    ...（原注释保留）
+    if n is not None:
+        if n.get("workdir") != str(root):
+            if changed:
+                n.setdefault("workdir_log", []).append({
+                    "at": now(), "old": old, "new": str(root),
+                    "by": "user" if a.by_user else "auto",
+                    "rebind": bool(a.rebind), "why": a.why or ""})
+            n["workdir"] = str(root)
+            jsave(STATE, d)
+    else:
+        pend = d.setdefault("_pending_workdir", {})   # 1083-1086 原逻辑，旧值已在上面判定过
+        if pend.get(a.node) != str(root):
+            pend[a.node] = str(root)
+            jsave(STATE, d)
+    …（后面原样）
+```
+
+`ensure_workdir` 在 `root.mkdir(...)` 之后补写身份标记：
+
+```python
+    mark = root / WORKDIR_MARK
+    if not mark.exists():
+        mark.write_text(json.dumps({"node": node, "created_at": now()}, ensure_ascii=False),
+                        encoding="utf-8", newline="\n")
+```
+
+`cmd_work_check` 的 1134–1137 改成：已登记时不再建议 work-init。
+
+```python
+    if not root.is_dir():
+        print(f"✗ 目录不存在：{root}")
+        reg = n.get("workdir")
+        if reg and not _same_path(reg, root):
+            print(f"  该节点已登记工作目录：{reg}")
+            print(f"  你可能在错误目录下运行。改用：work-check {a.node} --base {Path(reg).parent.parent}")
+            print("  **不要跑 work-init** —— 它会尝试改写登记（现已有保护，但没必要触发）。")
+        else:
+            print(f"  先跑：orchestrate.py work-init {a.node}")
+        return 4
+```
+
+`cmd_contract_active` 1669 改成：只做判定，不提供迁移入口。
+
+```python
+    old = n.get("workdir")
+    if old and not _same_path(old, root):
+        ok, msgs = _bind_check(a.node, old, root, False, False)
+        if not ok:
+            return die(7, *msgs, "       contract-active 不改登记：到正确根目录下运行，或先 work-init --rebind --by-user。")
+    n["workdir"] = str(root)
+```
+
+解析器 `work-init` 加三个参数：
+
+```python
+    p.add_argument("--rebind", action="store_true", help="迁移已登记的工作目录（必须同时 --by-user --why）")
+    p.add_argument("--by-user", dest="by_user", action="store_true")
+    p.add_argument("--why", default=None)
+```
+
+### 会引入什么新行为
+
+- **原来会静默改写的两种情况现在都拒绝**（新 exit 7，冲突需核实）：在错误的 cwd 下对已有实质产出的节点跑 work-init；旧登记目录不可达。**拒绝时不建骨架**，错误 cwd 下不会再多出一个 `work/<node>`。
+- 旧目录只有模板时允许覆盖，并打印旧值。
+- 每次改登记都会追加到 `n["workdir_log"]`。这是**新的落盘字段**，属于事件日志，不是状态，与决议「用事件记录代替状态推导」一致。需要你确认。
+- 新建或重跑 work-init 时，工作目录根上会多出 `.acas-node.json`。现有的三个目录没有这个文件，下次 work-init 时才会补上。
+- 1136 的文案变了。contract-active 在 workdir 冲突时也会拒绝。
+- 不跑 work-init / contract-active 的正常流程不受影响。qss 的 work-check 不受影响，因为 P0-B 只改了它「目录不存在」那个分支。
+
+### 怎么验证（全部在临时沙箱，真 state 只做 sha 对照）
+
+```bash
+T=/tmp/acas-p0b; mkdir -p "$T/scripts" "$T/wrong" "$T/A" "$T/B"
+cp 01-core/scripts/orchestrate.py 01-core/scripts/state.json "$T/scripts/"
+sha256sum 01-core/scripts/state.json > "$T/real.sha"
+O="python $T/scripts/orchestrate.py"
+```
+
+| # | 场景 | 命令 | 期望 |
+|---|---|---|---|
+| B1 | 投毒：假 cwd + 已有实质产出（副本里的 taskflow 指向真的 `C:\…\taskflow`，04 有 5 个实质文件，**只读**） | `cd $T/wrong && $O work-init taskflow` | **exit 7**「已登记目录有 N 个实质文件」；`test ! -d $T/wrong/work`；副本 state 的 taskflow.workdir 不变 |
+| B2 | 反例甲：登记目录不可达（副本 state 把 qss 指向 `Z:/nope/work/qss-cctabs-style`） | `cd $T/wrong && $O work-init qss-cctabs-style` | **exit 7**「不可达」，不建骨架，登记不变 |
+| B3 | 反例乙：失联恢复 | `… --rebind --by-user --why "盘迁移"` | exit 0，登记改为新路径，`workdir_log` 增 1 条，`by=user` |
+| B4 | `--rebind` 不带 `--by-user` | `… --rebind --why x` | exit 6 |
+| B5 | 旧目录只有模板 | 副本建节点 tpl：先在 `$T/A` 下 work-init（新登记），再到 `$T/B` 下 work-init | 第二次 exit 0，打印「覆盖旧登记（旧目录只有模板）」 |
+| B6 | 身份撞名 | 在目标目录手写 `.acas-node.json` 为 `{"node":"other"}` | exit 7「身份标记属于 'other'」 |
+| B7 | 提示文案 | 真仓库只读：`work-check taskflow`（cwd=H:\agent\ACAS） | 打印「已登记工作目录：C:\…\taskflow」，**不再出现**「先跑 work-init」；exit 4 |
+| B8 | 抽查验证器 | 在副本里把 `_bind_check` 的 `if real == 0` 改为 `if True`，重跑 B1 | B1 变回 exit 0（证明 B1 真能抓到问题） |
+| B9 | 无回归 | A6 的 qss 对照重跑一次，再加 `sha256sum -c $T/real.sha` | diff 为空，sha OK |
+
+B1 会读真实的 taskflow 目录，但不写。拒绝路径发生在 `ensure_workdir` 之前，这一点本身就是被测对象。如果你连读也不希望碰真目录，我就在 `$T` 下复制一份 taskflow 的 04-产出 来用。
+
+### 我判断的风险
+
+1. **`--by-user` 是自报的。** agent 照着拒绝提示加上 `--by-user` 就能过，这和现有的 `contract-active --by-user` 是同一个口子。P0-B 能挡住「误跑」，挡不住「故意冒充用户」。这是现有授权模型的上限，我不在本轮解决。
+2. **路径比较。** Windows 上 `C:\` 和 `/c/`、大小写、尾部斜杠都会让同一路径被判成「不同」。我用 `normcase(abspath)`，但没有处理 MSYS 风格的 `/c/...`。如果登记值里混有 MSYS 路径，会被误判为「换了目录」，进而触发拒绝。方向是保守的，误拒不会误写。
+3. **探测网络盘/移动盘的耗时。** 对不可达的 UNC 路径调用 `is_dir()`，在 Windows 上可能卡几十秒。
+4. **`.acas-node.json` 只是一个普通文件。** 整盘复制时它会被一起复制，所以它只能证明「这是 X 节点的目录」，证明不了「这是 X 节点的**当前**目录」。旧副本问题（R1 反例）仍然存在，但不会被静默改写。
+
+### 我怎么处理那两个反例
+
+- **甲（盘没插）：** 不可达 → 拒绝，并明确提示「插上重跑，不要改登记」。只有用户 `--rebind --by-user --why` 才能改，改动记入 `workdir_log`。对应用例 B2。
+- **乙（整盘迁移、旧目录已删）：** 不会永久阻塞，走同一条失联恢复路径。身份标记会防止把登记改到**别的节点**的目录上。对应用例 B3 和 B6。
+
+---
+
+## 我需要你确认的
+
+1. **那 38 行（以及 ref-commands/FEATURE.md）是谁改的、还在不在改？** 在对方停手之前我不写 orchestrate.py。另外请定无回归的基线：是「含这 38 行的工作副本」（我的默认）还是 HEAD。
+2. **备份位置。** 3.3 节要求备份到 `discussion/…/50-实施轮/30-补丁/`，但第四节又禁止动 `discussion/` 下任何文件，两者冲突。`git stash` 会把那 38 行一起收走，这会动到别人的改动，我不打算用。我的建议是：`cp orchestrate.py` 到 `/tmp/acas-backup/orchestrate.py.<sha前8位>`，同时存一份 `git diff > …patch`。你也可以批准我在 `30-补丁/` 下**只新建**文件。
+3. **`skip_ok` 的写入渠道。** 我建议给 `contract-draft` 加 `--skip-ok` 参数。不加的话，反例甲在 P0-A 里仍然成立。是否允许改 `contract-draft`（仍然只在 orchestrate.py 内）？
+4. **`--strict` 重新定义为「交付验收」**（draft/review 节点上会 exit 12），还是只有显式 `--phase delivery_acceptance` 才启用新语义？前者更正确，但可能打破现有调用。动手前我先 grep 调用点报给你。
+5. **规则 ① 的修正**（旧目录不可达 → 拒绝，而不是允许）。这偏离了决议原文，但不改的话反例甲必然成立。
+6. **新的落盘字段 `workdir_log` 和新文件 `.acas-node.json`**，是否接受？
+7. **新的 exit 码 7、12、13**：我核实没有冲突后再用，有冲突就顺延。
+
+确认之后我只先做 P0-A：备份、改、跑 A1–A9、贴原始输出，然后停下来等你确认，再做 P0-B。

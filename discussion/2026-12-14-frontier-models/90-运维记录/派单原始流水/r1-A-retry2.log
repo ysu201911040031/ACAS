@@ -1,0 +1,15 @@
+22:14:52 目标会话：session-097acb5c-e195-454f-9d0b-e44cb702d422（投递到既有会话，不新开）
+22:14:52 读到 1 片，计划 1 路并行
+22:14:52 跳板 OK
+22:14:53 可用内存 5053 MB
+22:14:54 [lane0] 启动浏览器 port=9570 profile=lane0-a1-221453
+22:14:55 [lane0] 浏览器就绪 Edg/159.0.4402.55
+22:14:55 [lane0] CDP 已连接 target=96177958
+22:15:04 [lane0] 已落到 Host http://127.0.0.1:51526/ (body=401)
+22:15:04 [lane0] 前端已挂载 title='DeepSeek Harness' 可用输入区=1
+22:15:04 [lane0] 访问模式已是完全权限
+22:15:06 [lane0] 已进入既有会话 session-097acb5c-e195-454f-9d0b-e44cb702d422（当前 lastTurn=4）
+22:15:06 [lane0] 已清遮挡: ['clicked:跳过 跳过片头 跳过片头（也可以按 Es']
+22:15:07 [lane0] 第 1 次尝试失败 —— CdpError: 填字长度不符：期望 1310，实际 0（疑似重复或截断）
+[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":348,"threshold":50,"scope":"turn","targets":["C:\\Users\\zhang\\WorkBuddy\\spaces\\2026_12_02_03-33-51\\dsh-parallel\\profiles\\lane0-a1-221453"],"targetCount":1}
+22:15:12 结果已写入 C:\Users\zhang\WorkBuddy\spaces\2026_12_02_03-33-51\dsh-parallel\results

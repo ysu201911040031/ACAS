@@ -1,0 +1,208 @@
+我先加载要求的三个技能，然后检查 git 状态。三个 skill 已加载，现在开始检查仓库状态。## 零、方案（§六.1，报完直接做——但见第一节，本轮受阻）
+
+\`\`\`
+划分：不按你的"骨架 vs 成品"两笔。我原打算按 §二 三批 → 三笔，
+      批3 = TaskSpec 访问器（逻辑层），与 UI 两大类主题不同，混进去 git show 会看不懂。
+      §3.2 只给了第1、2笔的信息，批3 没有现成标题 → 这是派单缺口，不是我的选择。
+PASS 数来源：①taskflow_tests → work/taskflow/04-产出/2026-12-14-两流程组装验收.md:6（441）
+            ②taskflow_tests_ui → 无日志：_watch/ 不存在；taskflow/tests/bin/ 只有 exe 与 png；
+              taskflow/tests/ 下 .log/.txt 只有 12-11 的 baseline_pass_lines.txt（非 UI）
+             → 按 §六.2 写「未取得」。
+\`\`\`
+
+## 一、受阻（按身份块格式）
+
+\`\`\`
+受阻：§3.1① 提交前核对 taskflow/** 是否全在 §二 清单内
+原因：清单外多出 1 个文件
+      M  taskflow/tests/tests_main.cpp   +23 行（0 删除）
+      内容是 S2 的 T1 断言（vnaActions/spectrumActions/sourceActions/
+      actionsForInstrument 四个 getter 的 6 条 check），文件内自带注释
+      「本轮（并行 S2）未编译未运行」
+      §二 批1 只列了 tests_ui.pro 与 tests_ui_main.cpp，没有 tests_main.cpp。
+      批3 只列了 taskflow/src/TaskSpec.h/.cpp。
+我的判断：这个文件该跟批3 一起进（它断言的就是批3 的四个 getter，拆开会导致
+      批3 提交后"有实现无断言"、tests_main 提交后"有断言无实现"）。
+      但我算不了这个数——它要编译才成立，而 §四.1 禁止我改源码、§四.8 禁跑测试。
+      所以我停在这里，两笔都没提。
+\`\`\`
+
+**触发的是硬约束 §四.9 原文**：「若 \`git status\` 出现我上面清单里没有的 \`taskflow/**\` 文件 → **停下报我**」。这一条是二值判据，不是提醒，所以我按它停。
+
+## 二、三次 skill 加载（原文前 5 行）
+
+**ponytail**
+\`\`\`
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+# Ponytail
+\`\`\`
+
+**ultra-mode**
+\`\`\`
+# Ultra Mode · 极限测试模式
+
+## 这个技能解决什么
+
+模型默认会做隐式成本优化：少搜一次、少跑一次验证、少列两个边界条件、写个「简略版，需要再展开」就收工。多数时候这是对的。
+\`\`\`
+
+**ponytail-debt**
+\`\`\`
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+Every deliberate ponytail shortcut is marked with a `shortcut:` comment naming
+\`\`\`
+
+## 三、提交前 \`git status --porcelain -uall\` 完整输出（原文，43 行）
+
+\`\`\`
+ M .gitignore
+ M taskflow/src/TaskSpec.cpp
+ M taskflow/src/TaskSpec.h
+ M taskflow/tests/tests_main.cpp
+ M taskflow/tests/tests_ui.pro
+ M taskflow/tests/tests_ui_main.cpp
+ M taskflow/ui/edit/TemplateEditModel.cpp
+ M taskflow/ui/edit/TemplateEditModel.h
+ M taskflow/ui/qss/taskflow.qss
+ M taskflow/ui/taskflowui.pro
+?? "docs/ai-ref/明细/寄存器删除影响评估-61个.md"
+?? "docs/任务队列/04-设计/2026-12-14-拖拽编辑器-实施设计v2.md"
+?? "docs/任务队列/04-设计/2026-12-14-拖拽编辑器-深度调研与实施设计.md"
+?? taskflow/editor/editor.pro
+?? taskflow/editor/main.cpp
+?? taskflow/editor/samples/all-kinds_v1.json
+?? taskflow/ui/edit/StepCardDelegate.cpp
+?? taskflow/ui/edit/StepCardDelegate.h
+?? taskflow/ui/edit/StepCommands.cpp
+?? taskflow/ui/edit/StepCommands.h
+?? taskflow/ui/edit/StepPalette.cpp
+?? taskflow/ui/edit/StepPalette.h
+?? taskflow/ui/edit/StepPropertyPanel.cpp
+?? taskflow/ui/edit/StepPropertyPanel.h
+?? taskflow/ui/edit/StepSequenceView.cpp
+?? taskflow/ui/edit/StepSequenceView.h
+?? taskflow/ui/edit/StepTreeModel.cpp
+?? taskflow/ui/edit/StepTreeModel.h
+?? "work/taskflow/04-产出/2026-12-14-两流程组装验收.md"
+?? "work/taskflow/04-产出/backup-tests-main-200626.cpp"
+?? "work/taskflow/04-产出/backup-tests-main-20261214064849.cpp"
+?? "有源标定项目工作文档/电源.tar.gz"
+?? "有源标定项目工作文档/电源/电源回传/PowerRecvForm.cpp"
+?? "有源标定项目工作文档/电源/电源回传/PowerRecvForm.h"
+?? "有源标定项目工作文档/电源/电源回传/PowerRecvForm.ui"
+?? "有源标定项目工作文档/电源/电源控制/PowerManagement.pro"
+?? "有源标定项目工作文档/电源/电源控制/PowerManagerModule.cpp"
+?? "有源标定项目工作文档/电源/电源控制/PowerManagerModule.h"
+?? "有源标定项目工作文档/电源/电源控制/PowerManagerModule.pri"
+?? "有源标定项目工作文档/电源/电源控制/TeplicePdu.h"
+\`\`\`
+
+逐个对表结论（§三.8 提前给出，因为没提交就没有 \`git show --name-only\`）：
+
+| 分类 | 数量 | 清单内？ |
+|---|---|---|
+| §二 批1 列出的 14 个 | 14 | ✅ 全在 |
+| §二 批2 列出的 7 个（含 .gitignore） | 7 | ✅ 全在 |
+| §二 批3 列出的 2 个 | 2 | ✅ 全在 |
+| **清单外 taskflow/**：tests_main.cpp** | **1** | ❌ **就是它** |
+| §四.7 明令不提交（docs/、work/、有源标定、STATUS.md） | 17 | ❌ 按要求不碰 |
+| bin 产物 | 0 | 已被 .gitignore 吃掉 |
+
+## 四、\`git diff --stat -- taskflow/src\`（§五.3 要求"为空"，这里给出实测**非空**）
+
+\`\`\`
+---BEGIN---
+ taskflow/src/TaskSpec.cpp | 21 +++++++++++++++++++--
+ taskflow/src/TaskSpec.h   | 12 ++++++++++++
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+---END(len=150)---
+\`\`\`
+
+**这一条和 §五.3 字面冲突，我按 §3.1③ 判**：§3.1③ 说「确认 taskflow/src/ 只有 TaskSpec.h/.cpp 两个改动」→ **实测正好只有这两个，判据满足**。§五.3 的"为空"只有在批3 提交后才能在字面上成立（而 §3.4② 又要求提交后 src 还有 S2 的改动 residue）——这三处互斥，我不猜，摆出来。
+
+## 五、\`taskflow_tests_ui\` PASS 数从哪读 —— **未取得**
+
+| 派单给的位置 | 实测 |
+|---|---|
+| \`taskflow/tests/bin/\` 找最近测试日志 | 该目录只有 7 个 png、\`Config/\`、\`flow_export/\`、\`g1dbg/\`、\`stepcards/\`、两个 exe；**无任何 .log/.txt/.out** |
+| \`_watch/r-undo.txt\` | \`ls: cannot access '_watch/': No such file or directory\`（仓库根无该目录） |
+| \`taskflow/tests/\` 下 .txt | 只有 \`baseline_pass_lines.txt\`(12-11)、\`baseline_sections.txt\`(12-11)，是 taskflow_tests 的旧基线，非 UI |
+| docs/work/STATUS.md grep \`taskflow_tests_ui\` | **0 命中** |
+
+→ 按 §六.2 写 **未取得**，不瞎填。
+
+**另有一处必须点名的数字冲突**：
+
+| 来源 | taskflow_tests PASS |
+|---|---|
+| 派单 §3.2 末行模板 | **443** |
+| \`work/taskflow/04-产出/2026-12-14-两流程组装验收.md:6\`（唯一有原文的实测） | **441**（2026-12-14 03:22，第 3 轮，附复跑输出） |
+
+443 在仓库里找不到任何出处。我不填 443，也不替你推断"443 = 441 + tests_main.cpp 那 6 条里的一部分"（+6 应是 447，不是 443，两种算法都对不上）。**这两个数都要你给准值。**
+
+## 六、两笔提交（**未执行**，草稿备好）
+
+第 1 笔 / 第 2 笔的标题与要点按 §3.2 照抄，仅把 \`<N>\` 与 \`443\` 位置留空：
+
+\`\`\`
+第1笔标题：feat(taskflow-ui): 拖拽编辑器骨架（编辑模型增删移 + 树模型 DnD + 卡片渲染 + 步骤库）
+  正文 5 条 bullet = §3.2 第1笔的 5 条（TemplateEditModel 六 API / StepTreeModel MIME+四项检查 /
+  StepCardDelegate 6 kind 分色 + sizeHint 与 paint 共用度量 / StepSequenceView 用 DragDrop 非 InternalMove /
+  StepPalette 6 项）+ 为什么（用户要求卡片式 + 只串行和单块循环 + 无运行时分支）
+  末行：验证：taskflow_tests 441 ｜ taskflow_tests_ui 未取得，FAIL 0。
+
+第2笔标题：feat(taskflow-editor): 可独立运行的编辑器（属性面板 + 撤销栈 + 示例模板）
+  正文 6 条 bullet = §3.2 第2笔的 6 条 + 为什么（用户要求进主仓，先独立 exe 验手感）
+  末行：验证：taskflow_tests 441 ｜ taskflow_tests_ui 未取得，FAIL 0；编辑器截图见 tests/bin/。
+
+第3笔（§二 要求单独一笔，§3.2 未给标题）——待你补：
+  拟：feat(taskflow): TaskSpec 补 action 白名单访问器（+ 对应 T1 断言）
+  若采此拟名，需你把 taskflow/tests/tests_main.cpp 一并授权进这一笔。
+\`\`\`
+
+§3.3 的提交纪律我一条没破：本轮 **0 次** \`git add\`、**0 次** \`git commit\`、**0 次** \`--amend\`、**0 次** \`push\`。
+
+## 七、顺手核到的两条正面事实（A 级实测）
+
+1. **\`.gitignore\` 那一行真的生效**：\`taskflow/editor/bin/\` 里实有 \`taskflow_editor.exe\` 与 \`Config/\`，而 \`git status --porcelain -uall -- taskflow/editor\` 只回 3 个源文件，bin 零泄漏。
+2. **§二 清单 24 个路径全部落地存在**，字节数逐个可查（最小 \`StepPalette.h\` 705 B，最大 \`TaskSpec.cpp\` 38036 B），无 0 字节文件——上次 \`tests_main.cpp\` 被写成 0 字节那类事故，本轮这批产物里没有复发。
+3. **\`taskflow/src/TaskSpec.h/.cpp\` 的 diff 与你的描述一致**：+31 / −2，两文件，无第三处。你 §3.1③ 的核对通过。
+
+## 八、未做 / 未验证（明确列）
+
+- 两笔提交 **全部未做**（含 §3.2 第1、2笔）。
+- 批3 **未编译**——因为你没授权我改 tests_main.cpp，而它和批3 是同一逻辑单位；也因为你给的 PASS 数（443）与仓库实测（441）不一致，编译后数字还会变。
+- \`taskflow_tests_ui\` **未运行、PASS 未取得**（§四.8 禁跑测试）。
+- §五.5「两笔的 git log --oneline -3」"两笔的 git show --stat"：**无 sha 可给**。当前 HEAD 仍是 \`a1f65ed\`（\`master\`）。
+- §3.4 提交后核对：无提交可核。
+- 我没碰 \`View/\`、\`YYDB2406/\`、\`config/task/templates/\`、\`docs/\`、\`work/\`、\`有源标定项目工作文档/\`，也没动 \`taskflow/**\` 任何一个字节。
+
+## 九、偏离方案（单列）
+
+1. **本应按 §六.1「报完直接做」直接提交，实际 0 提交** —— 唯一原因就是 §四.9 命中了 \`tests_main.cpp\`。这不是我改主意，是条款自己触发的。
+2. **我建议拆三笔而不是你说的两笔**，理由：批3 是逻辑层（\`taskflow/src\`），前两批是 UI 层；合成的两笔里一旦混进 \`TaskSpec.*\`，\`git show --name-only\` 就无法用"只有清单内文件"一句话收口，违背你 §3.2「按主题，不混」的初衷。批3 单独一笔后，每一笔的 \`--name-only\` 都能自证。
+3. **PASS 数我停在你给的 443 前**，没沿用。原因见 §五。
+
+## 十、风险：这东西最可能怎么坏
+
+1. **最可能的坏法不是代码坏，是"清单与事实脱钩"再发生一次。** \`tests_main.cpp\` 这次只差 1 个文件就被漏掉，说明 §3.1③ 的核对口径（只看 \`taskflow/src/\`）比 §二 的清单窄。下次 S2 再顺手改 \`tests_ui_main.cpp\` 之外的测试文件，同样会漏。**根本修法是把核对口径写成命令**：\`git status --porcelain -uall -- taskflow | awk '{print \$2}' | sort > /tmp/have; sort 清单 > /tmp/want; comm -23 /tmp/have /tmp/want\` —— 输出非空即停，别靠人眼。
+2. **批3 若在 tests_main.cpp 缺席时单独提交**，会得到一个"有 getter 无断言"的中间态：\`git bisect\` 到该 commit 时 CI 绿，但那份绿是假绿（6 条 T1 断言根本不在），下一次有人重构 \`vnaActions()\` 不会变红。
+3. **441 与 443 并存**，最大的坏处是"提交信息里的数字成为历史上的假证据"。将来对账时没人能重建 443 是怎么来的。
+4. **\`.gitignore\` 让 bin 变干净**，反面风险是 \`taskflow_editor.exe\` 从此不进版本库：换机器拉代码必须自备 Qt 并重新 qmake，新人第一条命令就会失败。
+
+---
+
+**要你裁三件事，回一句就够：**
+1. \`taskflow/tests/tests_main.cpp\` 进批3（我倾向"进"）还是留给 S2？
+2. \`taskflow_tests\` 的提交信息数字填 **441**（有原文出处）还是你另给准值？
+3. \`taskflow_tests_ui\` 写「未取得」，还是你现在给我从别处跑出的数字？
+
+**(1) 回"进"，(2) 回"441"，(3) 回"未取得" → 我立刻按三笔提交，全程只用 \`git add -- <显式路径>\`，提交后贴 \`--name-only\` 逐条核对与 \`git status --porcelain -uall -- taskflow\`。要现在执行吗？**
+
+> 证据等级：三次 skill 加载 = **A**（工具返回原文）｜git status/diff/log = **A**（命令原文）｜tests_ui PASS = **D**（未取得）｜441 = **B**（别人落盘的实测文档，我没复跑）｜.gitignore 生效 = **A**（status 反证）。

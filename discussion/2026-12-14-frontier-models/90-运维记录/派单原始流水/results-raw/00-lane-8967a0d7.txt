@@ -1,0 +1,117 @@
+## 一、改了什么（这就是全部改动）
+
+**文件**：`YYDB2406/YYDB2406/View/CalibrationManage/CalibrationCtrlForm.cpp:849-861`（`totalStepsFor`，函数起始 :793）
+
+```cpp
+    case RECORDFILE_TYPE::RECORD_StoreGainAndSj:
+        // Ku/Ka 存储转发衰减：7 段（BideApi.cpp:1200-1206 / :2820-2826），64 x 6 + 201 = 585
+        return 585;
+    case RECORDFILE_TYPE::STAND_SaveAndDamp: {
+        // W 存储转发衰减：6 段（W_FA/F9/F8/F2/F3/F6），68+128x4+68 = 648
+        // 68 不是 67：0.30 的 float32 累加末档 20.099997 被 tryUpdateBdVar 夹到 20.0 并计入一档
+        // （BideApi.cpp:2384-2385）；floor(20/0.3)+1 那个算法在这里不成立。
+        // 本 case 被 Ku/Ka 记录类与 W 类共用，档数不同，按 type 是否属 W 十项分流。
+        const int tid = int(type);
+        const bool isW = (tid >= int(RECORDFILE_TYPE::STAND_WGainAndDemo)
+                       && tid <= int(RECORDFILE_TYPE::STAND_SaveAndWD));
+        return isW ? 648 : 585;
+    }
+```
+
+改动只有这一处 hunk（`git diff -U0` 原始输出）：
+
+```
+@@ -850,2 +850,12 @@ int CalibrationCtrlForm::totalStepsFor(RECORDFILE_TYPE type)
+-    case RECORDFILE_TYPE::STAND_SaveAndDamp:        // 5 段衰减
+-        return 5 * 64;
++        // Ku/Ka 存储转发衰减：7 段（BideApi.cpp:1200-1206 / :2820-2826），64 x 6 + 201 = 585
++        return 585;
++    case RECORDFILE_TYPE::STAND_SaveAndDamp: {
+...
++        return isW ? 648 : 585;
++    }
+```
+
+`git status` 里还有 ` M View/CharacterSimulateManage/CommunicateCtrlForm.ui`，**不是我改的**：它的 mtime 是 `2026-12-11 11:16:51`，早于我开工（11:46）和我的编辑（11:48:53），开工前那次 `git status` 就已经是 `M`。
+
+## 二、你给的“真实档数”我核过了：648 / 585 成立，但有一个前提我要直接说
+
+**核法**（不是心算）：照 `tryUpdateBdVar`（BideApi.cpp:2359-2392）复现——每帧先记一次 `curValue`，再 `next=float32(cur+step)`，`next>max` 就夹到 `max`，`cur>=max` 那帧才 dequeue。`Bd_Var_S` 四个字段是 `float`（SharedStruct.h:1573-1584），所以全程按 float32 走：
+
+```
+W_FA 20.00/0.30      ->   68 档  tail=[19.499998093,19.799997330,20.000000000]
+W_F9 31.75/0.25      ->  128 档  tail=[31.250000000,31.500000000,31.750000000]
+W_F8 / W_F2 / W_F3 31.75/0.25 -> 各 128 档
+W_F6 20.00/0.30      ->   68 档
+KaKu_* 31.5/0.5 x6   ->   各 64 档
+KaKu_SPreAtt 20/0.1  ->  201 档  tail=[19.800039291,19.900039673,20.000000000]
+
+W 合计(6段) = 648
+Ku/Ka 合计(7段) = 585
+floor(20/0.3)+1 = 67   ← 你说的那个错算法，确实给 67
+```
+
+枚举位次也对上了（脚本解析 `Enum.h:137-175`）：`RECORD_StoreGainAndSj=4`、`STAND_WGainAndDemo=12`、`STAND_SaveAndDamp=19`、`STAND_SaveAndWD=21`，12~21 正好 10 项，所以 :1270 那套判法搬过来是对的。
+
+**我认为前提有问题的一条（没改，越界）**：648 只是**单频点**分母，不是一次 W 存储转发运行的总档数。证据链：`backSaveAndDamp`（BideApi.cpp:1088）在队列扫完后调 `advanceWFreq()`（:1186-1188）并把 6 段队列按同样参数重建（:1192-1198）；`advanceWFreq`（:488-497）是 92→95GHz、步进 10MHz，`m_wFreq` 初值 92000（BideApi.h:202）。即每个频点重复 648 档，频点数 `(95000-92000)/10+1 = 301`，**真实一次运行 ≈ 648×301 = 195048 行**，而进度条上限 648 会在第一个频点结束时就打满 100%。这一条按你单子的口径没动（指标就是 648），记在下面“风险”里。
+
+另：`BideApi.cpp:2813/2818` 的注释仍写“67 档”，是 12-08 那版口径，和 68 冲突——那是 BideApi，本单不许动，只报告。
+
+## 三、凭什么说对（命令 + 原始输出）
+
+在源码仓根 `H:/workSpace/QT/YYBD/YYDB2406/YYDB2406` 跑 `bash scripts/build-win.sh -j8 -b build-win > build-step.log 2>&1`：
+
+**查 1：error 计数 = 0**
+```
+$ grep -c 'error:' build-step.log
+0
+$ grep -n 'BUILD_EXIT' build-step.log
+532:BUILD_EXIT=0
+```
+脚本自检段：
+```
+-- 结果
+   退出码      : 0
+   error 计数  : 0
+   应用        : .../Bin/MinGW/Debug/View.exe (77M)
+-- 成功
+```
+
+**查 2：有 CalibrationCtrlForm 的编译行**（build-step.log:83）
+```
+g++ -c -fno-keep-inline-dllexport -g -std=gnu++11 -Wall -W -Wextra ... -o CalibrationCtrlForm.o ../../View/CalibrationManage/CalibrationCtrlForm.cpp
+```
+该次编译产物 `.o` 的 mtime 是 `11:49:58`，晚于我改文件（`11:48:53`），说明是真重编不是复用旧对象。
+
+**查 3：View.exe 晚于 CalibrationCtrlForm.cpp**
+```
+2026-12-11 11:48:53.012282300 +0800  View/CalibrationManage/CalibrationCtrlForm.cpp
+2026-12-11 11:49:58.364075900 +0800  build-win/View/CalibrationCtrlForm.o
+2026-12-11 11:50:39.276499900 +0800  Bin/MinGW/Debug/View.exe   (80673969 B)
+exe > cpp : True
+```
+
+**其余 case 未变**（改后原文，`sed -n '823,870p'` 里所有 return）：
+```cpp
+        return 329;                       // RECORD_DirectGainAndSj  ← 仍 329
+        return 2 * 64;                    // STAND_WGainAndDamp      ← 仍 2*64
+        return isW ? 648 : 585;           // STAND_SaveAndDamp
+        return 64;                        // RECORD_GainAndycsj / STAND_WGainAndYS / STAND_SaveAndYS ← 仍 64
+        return 0;                         // default（温度类落这里） ← 仍 0
+```
+且 `git diff -U0` 只有上面那一处 hunk，`return 2 * 64`、`329`、`64`、`0` 所在行不在 diff 里。
+
+## 四、未做 / 未验证
+
+- **未提交 commit**（本单不授权），工作区留着 diff。
+- **未上真机验证**：这台机器没采集卡（采集卡是 Linux 设备节点 `/dev/xpcie_user*`），“真实跑起来分母与实际记录行数是否一致”只能在带卡机器上点验。
+- **“195048 行”是静态推断**，依据是 `backSaveAndDamp` + `advanceWFreq` + `m_wFreq` 初值这三处代码；没跑过。
+- 没跑界面（按项目约定不自行点界面）。
+
+## 五、风险
+
+1. **W 存储转发进度条会提前打满**：上限 648 只覆盖第一个频点的 648 档，之后还有 300 个频点仍在记录（≈194400 行），界面显示会是“648/648 100%”却还在跑。要修需要在 `totalStepsFor` 里乘 W 频点数（`648 * ((BD_MaxWFreq-BD_MinWFreq)/BD_WFreqStep + 1)`），那是改口径、超出本单批准范围。
+2. **`isW` 对 `STAND_SaveAndDamp` 恒真**（19∈12~21），三元式的 585 分支当前走不到；保留是为了与 :1270 判法同源、枚举重排时不出错。Ku/Ka 存储转发由 `RECORD_StoreGainAndSj` 标签单独返回 585，不受影响。
+3. `BideApi.cpp:2813/2818` 注释“67 档”已成旧口径，谁下次读那段会被误导（本单不许动 BideApi）。
+
+本轮产物：`build-step.log`（源码仓根，48327 字节，含完整编译输出），`Bin/MinGW/Debug/View.exe`（80673969 字节，11:50:39）。

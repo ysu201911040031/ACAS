@@ -1,0 +1,21 @@
+02:42:54 目标会话：session-446fd011-cec7-44f3-afd3-398ea6e5e238（投递到既有会话，不新开）
+02:42:54 读到 1 片，计划 1 路并行
+02:42:54 跳板 OK
+02:42:55 可用内存 4412 MB
+02:42:56 [lane0] 启动浏览器 port=10100 profile=lane0-a1-024255
+02:42:57 [lane0] 浏览器就绪 Edg/159.0.4402.55
+02:42:57 [lane0] CDP 已连接 target=D1E029DB
+02:43:04 [lane0] 已落到 Host http://127.0.0.1:51526/ (body=449)
+02:43:04 [lane0] 前端已挂载 title='DeepSeek Harness' 可用输入区=1
+02:43:04 [lane0] 工作区已是 'ACAS'，无需切换
+02:43:04 [lane0] 访问模式已是完全权限
+02:43:07 [lane0] 已进入既有会话 session-446fd011-cec7-44f3-afd3-398ea6e5e238（当前 lastTurn=5）
+02:43:07 [lane0] 已清遮挡: ['clicked:跳过 跳过片头 跳过片头（也可以按 Es']
+02:43:08 [lane0] 已填入 3183 字符
+02:43:09 [lane0] 已发送，输入区清空
+02:43:09 [lane0] 已投递到既有会话 session-446fd011-cec7-44f3-afd3-398ea6e5e238（投递前 lastTurn=5）
+02:43:14 [lane0] 本轮开始执行 (openTurnStartSeq=567, lastTurn=6)
+02:48:01 [lane0] 本轮结束 (lastTurn=6)
+02:48:01 [lane0] 完成 任务：复核这轮并发改动（你抓过 8 个 bug，再来一轮）（4756 字符，来源 full）
+[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":1170,"threshold":50,"scope":"turn","targets":["C:\\Users\\zhang\\WorkBuddy\\spaces\\2026_12_02_03-33-51\\dsh-parallel\\profiles\\lane0-a1-024255"],"targetCount":1}
+02:48:03 结果已写入 C:\Users\zhang\WorkBuddy\spaces\2026_12_02_03-33-51\dsh-parallel\results

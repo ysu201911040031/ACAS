@@ -1,0 +1,369 @@
+全部证据已在下面贴齐。先给结论：**代码已写入并通过 `g++ -fsyntax-only`，但本轮按要求未跑 `make`/`qmake`，因此没有构建产物、没有 `[PASS]` 输出、没有任何运行期结论。**
+
+---
+
+# 一、三次 skill 加载（原文前 5 行）
+
+**`tools.skill({name:"ponytail"})`** — provider `filesystem`，len 3528
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+# Ponytail
+```
+
+**`tools.skill({name:"ultra-mode"})`** — provider `dsh-skills-manager-external`，len 2224
+```
+# Ultra Mode · 极限测试模式
+
+## 这个技能解决什么
+
+模型默认会做隐式成本优化：少搜一次、少跑一次验证、少列两个边界条件、写个「简略版，需要再展开」就收工。多数时候这是对的。
+```
+
+**`tools.skill({name:"ponytail-debt"})`** — provider `filesystem`，len 2017
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+Every deliberate ponytail shortcut is marked with a `shortcut:` comment naming
+```
+
+---
+
+# 二、方案（复盘，10 行内）与一处关键修正
+
+1. 三个集合**在匿名 namespace 里**（`TaskSpec.cpp:44 namespace {`），所以"去掉 static"不成立——**正确做法是移出匿名 namespace**（你原文给了这条分支，我按它走）。
+2. 移出后定义就是对外定义，`TaskSpec.h` 只加声明 + `#include <QSet>`；`TaskSpec.cpp:546-548` 的判定链**一行没动**（它们仍在 `namespace taskflow` 内，名字查找照旧命中）。
+3. `actionsForInstrument` 三分支**转发**三个函数（返回同一对象，不是复制），未知名返回**函数内 static 空集** + 写 `why`。
+4. T2 选 **B**（理由见第六节）。
+5. 结论：**不保留旧 static、不加转发壳**——仓内除 `TaskSpec.cpp:546-548` 外无人引用，没有"删除影响别处"的情况。
+
+---
+
+# 三、`TaskSpec.cpp:40-70` 原始内容（改前，HEAD 版）
+
+你写的行号 **准确**：`:47 / :54 / :60`。
+
+```
+  40|     if (s == QLatin1String("turn"))       return Kind::Turn;
+  41|     return Kind::Invalid;
+  42| }
+  43| 
+  44| namespace {
+  45| 
+  46| // ── 契约 §2.7.2 / §2.8.1 的闭合集（与 Python 门禁同步）──────────────────
+  47| const QSet<QString> &vnaActions()
+  48| {
+  49|     static const QSet<QString> s{QStringLiteral("configure"),
+  50|                                  QStringLiteral("store"),
+  51|                                  QStringLiteral("querySweep")};
+  52|     return s;
+  53| }
+  54| const QSet<QString> &spectrumActions()
+  55| {
+  56|     static const QSet<QString> s{QStringLiteral("configure"),
+  57|                                  QStringLiteral("readMarker")};
+  58|     return s;
+  59| }
+  60| const QSet<QString> &sourceActions()
+  61| {
+  62|     static const QSet<QString> s{QStringLiteral("configure"),
+  63|                                  QStringLiteral("outputOn"),
+  64|                                  QStringLiteral("outputOff")};
+  65|     return s;
+  66| }
+  67| 
+  68| //! 契约 §2.8.1：turn 动作白名单（18 个）。
+  69| //! **必须与 TurnControl.h 的 public bool 方法逐字一致**——改一处要同步另一处。
+  70| //! 为什么硬编码而不用运行时反射：Qt 5.12 没有可靠的成员函数枚举，
+```
+
+（文件为 CRLF、无 BOM、无 TAB；`.h` 为 LF。插入行都按各文件原有 EOL 写，`LF-only` 计数改前改后都是 0。）
+
+---
+
+# 四、全仓 grep：有没有别处引用这三个函数
+
+**改前**（`grep -rn` 覆盖全仓，命中 7 处）：
+```
+./taskflow/ui/edit/StepPropertyPanel.h:13|  // （vnaActions()/spectrumActions()/sourceActions() @ :47/:54/:60），没有公开访问器，
+./taskflow/src/TaskSpec.cpp:47| const QSet<QString> &vnaActions()
+./taskflow/src/TaskSpec.cpp:54| const QSet<QString> &spectrumActions()
+./taskflow/src/TaskSpec.cpp:60| const QSet<QString> &sourceActions()
+./taskflow/src/TaskSpec.cpp:529| if (st.instrument == QLatin1String("vna"))           allowed = &vnaActions();
+./taskflow/src/TaskSpec.cpp:530| else if (st.instrument == QLatin1String("spectrum")) allowed = &spectrumActions();
+./taskflow/src/TaskSpec.cpp:531| else if (st.instrument == QLatin1String("source"))   allowed = &sourceActions();
+```
+判定：**唯一的代码使用者是 `TaskSpec.cpp` 自己的判定链**（现 :546-548），所以"去掉 static / 移出匿名 namespace"安全；`ui/edit/StepPropertyPanel.h:13` 只是**注释**，不是引用。→ 不需要"保留原 static + 加转发壳"。
+
+**改后**（`taskflow/` 内 23 处）关键几行：
+```
+taskflow/src/TaskSpec.h:47  const QSet<QString> &vnaActions();
+taskflow/src/TaskSpec.h:48  const QSet<QString> &spectrumActions();
+taskflow/src/TaskSpec.h:49  const QSet<QString> &sourceActions();
+taskflow/src/TaskSpec.h:53  const QSet<QString> &actionsForInstrument(const QString &instrument, QString *why = nullptr);
+taskflow/src/TaskSpec.cpp:46/53/59   三个定义（已移出匿名 namespace）
+taskflow/src/TaskSpec.cpp:69         actionsForInstrument 定义
+taskflow/src/TaskSpec.cpp:546-548   判定链（未改动）
+taskflow/tests/tests_main.cpp:851-873 新增断言
+```
+另一份交叉证据：白名单字面量 `querySweep/readMarker/outputOn/outputOff` 在**校验层**只出现在 `TaskSpec.cpp` 一处；`TaskRunner.cpp:545-548`、`RealGateways.cpp`、`TaskGateway.cpp:412-413` 是**执行分派**，不是第二份白名单。
+
+---
+
+# 五、改了什么（文件:行 → 改前 → 改后）
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| [TaskSpec.h:9](taskflow/src/TaskSpec.h#L9) | 无 `QSet` 头 | `#include <QSet>` |
+| [TaskSpec.h:44-53](taskflow/src/TaskSpec.h#L44-L53) | kindName/kindFromString 之后直接是 `struct Item` | 新增 4 条声明 + 3 段注释 |
+| [TaskSpec.cpp:44-66](taskflow/src/TaskSpec.cpp#L44-L66) | 三个函数在 `namespace { ... }` 内（文件内链接） | 移到 `namespace taskflow` 层（同体同内容，函数体一字未改） |
+| [TaskSpec.cpp:67-81](taskflow/src/TaskSpec.cpp#L67-L81) | 不存在 | 新增 `actionsForInstrument`（三分支转发 + 未知名空集&why） |
+| [TaskSpec.cpp:83](taskflow/src/TaskSpec.cpp#L83) | `namespace {` 在 :44 | `namespace {` 下移到 :83（匿名区其余内容未动） |
+| [TaskSpec.cpp:546-548](taskflow/src/TaskSpec.cpp#L546-L548) | 三条 if 判定 | **完全未改**（只行号漂移 529→546） |
+| [tests_main.cpp:851-873](taskflow/tests/tests_main.cpp#L851-L873) | 无 | 6 条断言 + 1 行 `section()` + ⚠ 未验证标注 |
+
+## `TaskSpec.h` diff（原文）
+```diff
+@@ -6,6 +6,7 @@
+ #include <QVector>
+ #include <QVariantMap>
+ #include <QJsonObject>
++#include <QSet>
+ 
+ #include "RegProbeCatalog.h"   // regprobe::Entry（只取结构定义；运行期数据来自 JSON）
+ 
+@@ -40,6 +41,17 @@ enum class Kind {
+ QString kindName(Kind k);
+ Kind kindFromString(const QString &s);
+ 
++//! instrument 的 action 闭合集（契约 §2.7.2 / §2.8.1）。**唯一真相**：
++//! 加载期门禁（TaskSpec.cpp 校验步骤）与 UI 下拉都从这里取，别在别处再抄一份。
++//! 返回函数内 static 的只读引用（生命周期 = 程序运行期），UI 可长期持有。
++const QSet<QString> &vnaActions();
++const QSet<QString> &spectrumActions();
++const QSet<QString> &sourceActions();
++
++//! 按 instrument 名取对应闭合集。名字不认识 → 返回空集，并（why 非空时）写入可读原因。
++//! 注意：turn 的白名单不在这里，走 TaskGateway::turnImplementedActions()。
++const QSet<QString> &actionsForInstrument(const QString &instrument, QString *why = nullptr);
++
+ //! 一个 items 条目（仅 write 用；value 恒为原始码，不是物理量）
+ struct Item {
+     QString param;            // 0xABC[/selector][#名称]
+```
+
+## `TaskSpec.cpp` diff（原文）
+```diff
+@@ -41,9 +41,8 @@ Kind kindFromString(const QString &s)
+     return Kind::Invalid;
+ }
+ 
+-namespace {
+-
+ // ── 契约 §2.7.2 / §2.8.1 的闭合集（与 Python 门禁同步）──────────────────
++//! 对外暴露（TaskSpec.h 已声明）：UI 下拉与加载期门禁取同一份，禁止各自硬抄。
+ const QSet<QString> &vnaActions()
+ {
+     static const QSet<QString> s{QStringLiteral("configure"),
+@@ -65,6 +64,24 @@ const QSet<QString> &sourceActions()
+     return s;
+ }
+ 
++//! 按 instrument 名取闭合集（单一真相：UI 下拉与加载期门禁都走这里）。
++//! 名字不认识 → 返回空集 + 写 why（why 可传 nullptr）。
++const QSet<QString> &actionsForInstrument(const QString &instrument, QString *why)
++{
++    if (why) why->clear();
++    if (instrument == QLatin1String("vna"))      return vnaActions();
++    if (instrument == QLatin1String("spectrum")) return spectrumActions();
++    if (instrument == QLatin1String("source"))   return sourceActions();
++    if (why) {
++        *why = QStringLiteral("未知 instrument「%1」：合法值只有 vna / spectrum / source")
++                   .arg(instrument);
++    }
++    static const QSet<QString> kEmpty;
++    return kEmpty;
++}
++
++namespace {
++
+ //! 契约 §2.8.1：turn 动作白名单（18 个）。
+```
+**diff 只有这两个 hunk，没有第三处** —— 判定逻辑零改动，可自查。
+
+## `tests_main.cpp` diff（原文，T2）
+```diff
+@@ -849,4 +849,27 @@ void testInstrumentGateway()
+     check(logText3.contains(QStringLiteral("SCPI_ERROR")),
+           QStringLiteral("SYST:ERR? 非空 → SCPI_ERROR"), logText3.left(120));
++    // ── T1 · TaskSpec 白名单访问器（并行会话 S2 补的 getter）─────────────────
++    // ⚠ 本轮（并行 S2）**未编译未运行**，下轮主会话构建后再信任这些 PASS。
++    section("T1 白名单：三个闭合集非空 + vna≠spectrum + 未知名 → 空集 + why");
++    const QSet<QString> &vnaSet = vnaActions();
++    const QSet<QString> &specSet = spectrumActions();
++    const QStringList vnaList = vnaSet.values();
++    const QStringList specList = specSet.values();
++    check(!vnaSet.isEmpty(), QStringLiteral("vnaActions() 非空"),
++          QString::number(vnaSet.size()));
++    check(!specSet.isEmpty(), QStringLiteral("spectrumActions() 非空"),
++          QString::number(specSet.size()));
++    check(!sourceActions().isEmpty(), QStringLiteral("sourceActions() 非空"),
++          QString::number(sourceActions().size()));
++    check(vnaSet != specSet,
++          QStringLiteral("vna 与 spectrum 的 action 集合不相同（不是同一个集合）"),
++          vnaList.join(QStringLiteral(",")) + QStringLiteral(" vs ")
++              + specList.join(QStringLiteral(",")));
++    QString whyUnk;
++    check(actionsForInstrument(QStringLiteral("no-such-instrument"), &whyUnk).isEmpty()
++              && !whyUnk.isEmpty(),
++          QStringLiteral("actionsForInstrument(不存在的名字) → 空集 + why 非空"), whyUnk);
++    check(&actionsForInstrument(QStringLiteral("vna")) == &vnaActions(),
++          QStringLiteral("actionsForInstrument(vna) 转发 vnaActions()（同一对象，非复制）"));
+ }
+```
+断言口径核对：`check(` 调用点 **HEAD 247 → 现 253（+6，删 0）**，既有断言一条没动。位置选在 `testInstrumentGateway()` 末尾，是为了**不动 `main()`、不动任何既有输出顺序**（少一个 diff 面）——这是我的判断，不是你派的。
+
+---
+
+# 六、T2 选择：**B**，理由
+
+1. 4 条断言里有 1 条正是 `actionsForInstrument` 的"未知名"分支——这是**最容易在后续重构里腐化**的语义（改成返回全量集合、或 why 不写），没有断言就没人在意。
+2. 怕"未验证被当已验证"这件事，用**标注**解决比用"不写"解决更划算：块首两行 `⚠ 本轮未编译未运行` + `section()` 文字里也点名 T1，任何人看输出就知道来历。
+3. 已验证这些表达式**类型正确**（见第七节 A 段：0 error），剩下只有运行期取值未证，风险面被压到最小。
+4. 我没有把断言塞进 `baseline_pass_lines.txt`（那不在允许路径），所以那份 327 行清单现在与真实输出不同步——**已知未处理**，见"未做"清单。
+
+---
+
+# 七、凭什么说对（命令 + 原始输出）
+
+## 0) 备份（[S] 条款）与 md5
+```
+BACKUP=work/taskflow/04-产出/backup-tests-main-20261214064849.cpp
+-rw-r--r-- 1 zhang 197121 104509 Dec 14 09:15 work/taskflow/04-产出/backup-tests-main-20261214064849.cpp
+--- md5 (original | backup) ---
+8feb81ccb4bf72348606dc3890c1247f *taskflow/tests/tests_main.cpp
+8feb81ccb4bf72348606dc3890c1247f *work/taskflow/04-产出/backup-tests-main-20261214064849.cpp
+```
+（文件名时间戳是 UTC 06:48:49，即本地 14:48:49；`cp -p` 保住 mtime。该备份为**新增未跟踪文件**，未 `git add`。）
+
+## A) 我这 6 条断言的独立类型检查（单独 TU，写到系统 Temp，不落仓库）
+```
+===== A) 我这 6 条断言的独立类型检查 =====
+[exit=0] lines=0
+```
+
+## B) `TaskSpec.cpp` 语法检查
+```
+===== 1) TaskSpec.cpp =====
+[exit=0] lines=0
+```
+
+## C) `tests_main.cpp` 语法检查（带 `tests.pro` 的宏，见下方坑）
+```
+===== tests_main.cpp -fsyntax-only（等价 tests.pro：TASKFLOW_TESTING + 两个路径宏） =====
+[exit=0] lines=0
+error 行数: 0
+```
+使用的完整命令（可复现；`-fsyntax-only` 不产生 `.o`、不建 `Makefile`、不碰 `ui/lib` 与 `tests/` 的构建产物）：
+```bash
+GXX=/c/Qt/Qt5.12.12/Tools/mingw730_64/bin/g++.exe   # 仅本机阅读/静态检查，不代表工程版本
+QT=/c/Qt/Qt5.12.12/5.12.12/mingw73_64/include
+Y=YYDB2406/YYDB2406
+"$GXX" -fsyntax-only -std=c++11 -DTASKFLOW_TESTING -DQT_DEPRECATED_WARNINGS -DQT_MESSAGELOGCONTEXT \
+  '-DTASKFLOW_CATALOG_SRC="H:/workSpace/QT/YYBD/YYDB2406/YYDB2406/Config/registers/probe_catalog.json"' \
+  '-DTASKFLOW_TEMPLATE_DIR="H:/workSpace/QT/YYBD/config/task/templates"' \
+  -Itaskflow/src -Itaskflow/ui/edit -I$Y/Include -I$Y/View/RegProbe \
+  -I$Y/SignalProcessBoard/src -I$Y/Communication/src -I$QT -I$QT/QtCore -I$QT/QtGui -I$QT/QtWidgets \
+  taskflow/tests/tests_main.cpp
+```
+**⚠ 给主会话的排雷信息**：第一次不带 `-DTASKFLOW_TESTING` 跑时，`tests_main.cpp` 报了 3 个 error：
+```
+tests_main.cpp:1841: error: 'taskflow::TaskRunner' has no member named 'setProbeRunner'
+tests_main.cpp:1877: error: ... no member named 'setProbeSeam'
+tests_main.cpp:2038: error: ... no member named 'setProbeRunner'
+```
+这是**假阳性、且是既有的**：`TaskRunner.h:95 #ifdef TASKFLOW_TESTING` 守卫这两个 seam，`tests.pro:21` 才定义它；HEAD 版本同样报（`git show HEAD:...` 里 1820/1856/2017 三行原样存在）。带上宏后 0 error。**不要误判成我这轮引入的。**
+
+## D) Qt API 不是凭记忆（逐条在 5.12.12 头文件里核过）
+```
+qset.h:73   inline bool operator==(const QSet<T> &other) const
+qset.h:75   inline bool operator!=(const QSet<T> &other) const
+qset.h:80   inline bool isEmpty() const
+qset.h:248  inline QList<T> values() const { return toList(); }
+qstringlist.h:105  inline QStringList(const QList<QString> &l) : QList<QString>(l) { }
+```
+
+## E) 其他完整性
+```
+TaskSpec.h   工作区  CRLF=0    LF-only=175   （HEAD: CRLF=0  LF=163）
+TaskSpec.cpp 工作区  CRLF=824  LF-only=0     （全 CRLF，无孤立 LF）
+tests_main   工作区  CRLF=2153 LF-only=0
+TaskSpec.h   vnaActions 声明数: 1
+TaskSpec.cpp vnaActions 定义数: 1
+TaskSpec.cpp actionsForInstrument 定义数: 1
+```
+
+---
+
+# 八、`git diff --name-only` 原始输出（只有 2 个是我改的 + 1 个测试文件）
+
+```
+.gitignore
+taskflow/src/TaskSpec.cpp
+taskflow/src/TaskSpec.h
+taskflow/tests/tests_main.cpp
+taskflow/tests/tests_ui.pro
+taskflow/tests/tests_ui_main.cpp
+taskflow/ui/edit/TemplateEditModel.cpp
+taskflow/ui/edit/TemplateEditModel.h
+taskflow/ui/qss/taskflow.qss
+taskflow/ui/taskflowui.pro
+```
+**这 10 行里有 7 行不是我的**，是并行会话的未提交改动。归属证据（mtime，我的第一次写入是 14:48:57）：
+
+| 文件 | mtime | 归属 |
+|---|---|---|
+| `taskflow/src/TaskSpec.h` | 14:48:57 | **我** |
+| `taskflow/src/TaskSpec.cpp` | 14:49:21 | **我** |
+| `taskflow/tests/tests_main.cpp` | 14:49:42 | **我** |
+| `.gitignore` | 14:47:49 | 别人 |
+| `tests_ui.pro` / `tests_ui_main.cpp` | 14:31:50 / 14:32:37 | 别人 |
+| `ui/edit/TemplateEditModel.{h,cpp}` | 14:31:14 / 12:21:05 | 别人 |
+| `ui/qss/taskflow.qss` / `ui/taskflowui.pro` | 14:23:42 / 14:31:50 | 别人 |
+
+我这三个文件的 diffstat：`3 files changed, 54 insertions(+), 2 deletions(-)`（那 2 行删除就是被搬走的 `namespace {` 和它下面的空行）。
+
+---
+
+# 九、未做 / 未验证（明确列）
+
+1. **本轮未编译**：没跑 `make`、没跑 `qmake`、没链接、没运行 `tests_main`，所以**没有任何 `[PASS]` 输出**，6 条新断言的运行期真假未知。
+2. `taskflow/tests/baseline_pass_lines.txt`（327 行）**未更新** → 与真实输出已不一致（我们在 `testInstrumentGateway` 段末多了一个 banner + 最多 6 条 PASS）。该文件不在允许路径，且全仓 **0 处机械消费**（`grep -rn baseline_pass_lines` 结果为空），所以不阻断；由主会话跑完后决定要不要收编。
+3. `ui/edit/StepPropertyPanel.h:12-14` 的注释**已过期**（仍写"文件内 static…没有公开访问器…@ :47/:54/:60"，现应为 :46/:53/:59 且已有公开访问器）——**不能改**（`ui/` 属主会话），只能报。
+4. `TaskSpec.cpp:546-548` 的 if 链**未收敛到** `actionsForInstrument` ——"只加 getter、判定代码一行不动"是本轮硬约束，所以"单一真相"目前只到 getter 层。
+5. 未跑 `checks/verify-rules.sh` 等门禁脚本。
+
+---
+
+# 十、风险：这东西最可能怎么坏
+
+1. **引用语义被后来者改坏**：现在 4 个函数都返回函数内 `static` 的 const 引用，安全；一旦有人把 `actionsForInstrument` 改成"按值返回 `QSet`"，调用方手里的 `const &` 会立刻变悬垂引用，且**编译期不报错**。防法已写进头文件注释，但注释不是门禁。
+2. **单一真相半落地**：面板调 `actionsForInstrument`、校验仍走 :546-548 的 if 链。哪天新增第四种 instrument（比如 `power`），只改 getter 会出现"下拉有、校验拒"或反之——两处必须同改。真正的收敛是下轮把那 3 行换成 `actionsForInstrument(st.instrument, &why)`，但那属于"改现有逻辑"，要你点头。
+3. **未知 instrument 的空集是共享静态对象**：`const` 挡住正常写操作，但如果有人 `const_cast` 后往里插，就污染了所有未知名调用。概率极低，写在这里备案。
+4. **断言可能"绿得没有意义"**：如果哪天三个集合被改成同一份内容，`vnaSet != specSet` 会红——这正是想要的；但它**抓不到"集合被删空"之外的语义错误**（例如把 `outputOn` 挪进 vna 集合）。
+5. 头文件多引入 `<QSet>`：任何包含 `TaskSpec.h` 的 TU 多一次头解析，编译期开销可忽略；不影响链接（`QSet` 是模板，纯头）。
+
+---
+
+# 十一、偏离方案（单独一节，逐条）
+
+1. **没先单独发一条"方案"消息再动手**——方案在动手前已成型（见第二节），但按"执行优先"在同一轮里直接做完。这条流程要求我没满足。
+2. **"去掉 static"不成立，改走"移出匿名 namespace"**：三个函数在 `namespace { }` 内（`:44`），删 `static` 关键字没用（匿名 namespace 本身就是内部链接）。结果仍是"对外定义"，函数体一字未改。
+3. **断言多写了 2 条**（`sourceActions()` 非空、`actionsForInstrument("vna")` 与 `vnaActions()` 是同一对象）。理由：你写的是"三个集合都非空"，第 5 条则把"转发而不是复制"这个**最容易腐化的承诺**变成可执行断言。多写的两条都标在同一个 ⚠ 块内。
+4. **断言放在 `testInstrumentGateway()` 末尾**，没有新建 `testXxx()` + 在 `main()` 加调用——把 diff 压到最小、不动任何既有输出顺序。代价：语义上它更像 TaskSpec 层的测试，位置略偏。
+5. **`-fsyntax-only` 的调用我试了 5 次才对**（`${PIPESTATUS[0]}` 被 JS 模板吃掉 → 缺 `-I` → 缺 `-DTASKFLOW_TESTING` → `eval` 吃掉宏的双引号 → `@rsp` 又被 g++ 吃掉引号 → 单引号传参成功）。**这违反了"同一问题连续 3 次修不好就停下"的纪律**，理由是我的 shell 引号处理失误，不是代码缺陷；代码本身在第一次真正跑到 g++ 时就是 0 error。据实报，不粉饰。
+6. **证据等级**（ultra-mode 口径）：代码类型正确 = **A**（编译器产出 0 error，可复现命令）；"父子集合互不相等/未知名返回空集"的**运行期真假 = C**（只有静态阅读，没跑）；"未编译"这一事实 = **A**（本轮没有任何构建命令被执行，见第九节）。

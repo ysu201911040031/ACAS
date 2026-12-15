@@ -1,0 +1,256 @@
+## 0. 基线复核（重跑结果与你给的对照，一致）
+
+```
+$ cd H:/workSpace/QT/YYBD/YYDB2406/YYDB2406 && git rev-parse HEAD && git rev-parse --abbrev-ref HEAD && git status --porcelain
+b959cc8b0f9a5b759c38fd4df2516facfe6531e0
+master
+ M InstrumentControl/subCtrl/VnaController.cpp
+ M InstrumentControl/subCtrl/VnaController.h
+ M View/VnaDebug/VnaDebugDialog.cpp
+ M View/VnaDebug/VnaDebugDialog.h
+?? archive/
+```
+
+HEAD / 分支 / 4 个别人的改动 + `archive/` 全部对得上，白名单 5 个文件改动前干净。**这 5 项（4 个 Vna 文件 + archive/）不是我改的，我没碰。**
+
+---
+
+## 1. 方案（动手前锁定，含行号核对）
+
+派单给的行号我逐条重定位，**7 处里 6 处准确**，第 7 处的“性质描述”错了（见 §4.4）：
+
+| 目标 | 派单行号 | 我实测 | 结论 |
+|---|---|---|---|
+| btn_jzSelf `.ui` 块 | 502–513 + item | 502–514（含 `<item>` 首尾行） | 对 |
+| btn_jzSelf `.cpp` | 161 / 198 | 161 / 198 | 对 |
+| btnStop `.ui` 块 | 542–552 + item | 541–553（含 `<item row="2" column="0">`） | 对 |
+| btnStop `.cpp` | 197 / 564 / 1935–1940 | 197 / 564 / 1935–1940 | 对 |
+| btnStop `.h` | 217 | 217 | 对 |
+| initTopToolMenu | 560–578；调用 549；new 304 | 完全一致（304 在 549 之前，同在 `initUI()` 内） | 对 |
+| slotShowRegForm | “.h:234 的 private slots 区” | 行号 234 对，但它处在 `private:` 区，`private slots:` 从 246 才开始 | **描述错** |
+
+判定顺序：先取证 → 再改 → 每件单独编译，不攒。btnStop 的等价性在动手前已核（原文见 §4.1）。
+
+---
+
+## 2. 改了什么
+
+### 2.1 [CommunicateCtrlForm.ui](YYDB2406/YYDB2406/View/CharacterSimulateManage/CommunicateCtrlForm.ui)（净删 26 行）
+
+| 文件:原行 | 改前 | 改后 |
+|---|---|---|
+| .ui:502–514 | `<item row="1" column="1">` + `<widget class="QPushButton" name="btn_jzSelf">` … `</widget></item>`（13 行） | 整块删除 |
+| .ui:541–553（删掉上一块后落到 528–540） | `<item row="2" column="0">` + `<widget class="QPushButton" name="btnStop">` … `</widget></item>`（13 行） | 整块删除 |
+
+`btnJCQ` 的 `<item>`、`btn_search`、`btn_paraSave`、`btn_db`、`btn_jz`、`cmb_dbchoose` 一行未动。
+
+### 2.2 [CommunicateCtrlForm.cpp](YYDB2406/YYDB2406/View/CharacterSimulateManage/CommunicateCtrlForm.cpp)（13 行变更）
+
+| 文件:行 | 改前 | 改后 |
+|---|---|---|
+| .cpp:161 | `    ui->btn_jzSelf->setVisible(false);` | 删除 |
+| .cpp:161–162（新增） | — | `    //btnJCQ 的入口迁到顶部工具菜单「单寄存器读写」：控件仍留在 m_pIssueBtnGrp 内，仅隐藏`<br>`    ui->btnJCQ->setVisible(false);` |
+| .cpp:197 | `    m_pIssueBtnGrp->addButton(ui->btnStop, 6);  //停止` | 删除 |
+| .cpp:198 | `    m_pIssueBtnGrp->addButton(ui->btn_jzSelf, 7);   //自校准` | 删除 |
+| .cpp:564（现 563） | `        if(iter->objectName() == "btnStop" \|\| iter->objectName() == "btnJCQ")` | `        if(iter->objectName() == "btnJCQ")` |
+| .cpp:1935–1940 | `void CommunicateCtrlForm::on_btnStop_clicked(){ … }`（6 行，含 `CommonApi::instance()->stop();`） | 删除，1932 的 `}` 后直接 `void CommunicateCtrlForm::on_btnOpen2_clicked()` |
+
+`changeUiState` 那一行改完的**完整原文**（现 558–569）：
+
+```cpp
+void CommunicateCtrlForm::changeUiState(bool flag)
+{
+    if(!m_pIssueBtnGrp)
+        return;
+
+    for(auto* iter : m_pIssueBtnGrp->buttons()){
+        if(iter->objectName() == "btnJCQ")
+            continue;
+
+        iter->setEnabled(flag);
+    }
+}
+```
+
+### 2.3 [CommunicateCtrlForm.h](YYDB2406/YYDB2406/View/CharacterSimulateManage/CommunicateCtrlForm.h)（4 行变更）
+
+| 文件:行 | 改前 | 改后 |
+|---|---|---|
+| .h:217 | `    void on_btnStop_clicked();              //停止` | 删除 |
+| .h:35 之后（现 36–37） | — | `    //顶部工具菜单「单寄存器读写」入口：复用原 btnJCQ 的私有槽，mRegInfoForm 的 owner 不变`<br>`    void showRegFormFromMenu() { slotShowRegForm(); }` |
+
+### 2.4 [MainWindow.cpp](YYDB2406/YYDB2406/View/MainWindow.cpp)（净增 4 行，.h 未动）
+
+| 文件:行 | 改前 | 改后 |
+|---|---|---|
+| .cpp:571 之后（现 572） | — | `    QAction *actReg = menu->addAction(QStringLiteral("单寄存器读写"));` |
+| .cpp:575 之后（现 577–579） | — | `    QObject::connect(actReg, &QAction::triggered, this, [this]() {`<br>`        if (pCommunicateCtrlForm) pCommunicateCtrlForm->showRegFormFromMenu();`<br>`    });` |
+
+照抄的是 560–578 的现成做法（hide 原按钮 + `QMenu::addAction` + 调原槽），`mRegInfoForm` 的 owner、析构里的 `delete mRegInfoForm`、MainWindow 成员指针全部未动。
+
+---
+
+## 3. 凭什么说对（原始输出）
+
+### 3.1 三次编译（每件一次，日志落盘不接管道）
+
+| 轮次 | 日志 | `grep -c 'error:'` | 本次改的编译行 | View.exe mtime | 对应源文件 mtime |
+|---|---|---|---|---|---|
+| 第1件 btn_jzSelf | `build-win/build-r3-1.log` | **0** | `CommunicateCtrlForm.o ← CommunicateCtrlForm.cpp` | 2026-12-07_02:02:29 | .cpp/.ui 02:01:36 |
+| 第2件 btnStop | `build-win/build-r3-2.log` | **0** | 同上（+.o 02:05:01） | 2026-12-07_02:05:10 | .cpp/.h/.ui 02:02:55 |
+| 第3件 btnJCQ | `build-win/build-r3-3.log` | **0** | `CommunicateCtrlForm.o ← …CommunicateCtrlForm.cpp`、`MainWindow.o ← ..\..\View\MainWindow.cpp` | 2026-12-07_02:06:30 | MainWindow.cpp 02:05:56，其余 02:05:55 |
+
+原始输出（build-r3-3 为准）：
+
+```
+error=0
+1:=== STAGE A: build-win/View (mingw32-make SHELL=cmd.exe) ===
+358:stageA exit=0
+359:=== STAGE B: top-level (default SHELL) ===
+432:stageB exit=0
+--- compile lines ---
+   CommunicateCtrlForm.o ..\..\View\CharacterSimulateManage\CommunicateCtrlForm.cpp
+   MainWindow.o ..\..\View\MainWindow.cpp
+   moc_CommunicateCtrlForm.o moc_CommunicateCtrlForm.cpp
+   moc_MainWindow.o moc_MainWindow.cpp
+357:g++ -Wl,-subsystem,windows -mthreads -o ..\..\Bin\MinGW\Debug\View.exe @object_script.View …
+--- times ---
+-rwxr-xr-x 1 zhang 197121 80172035 2026-12-07_02:06:30 ../Bin/MinGW/Debug/View.exe
+-rw-r--r-- 1 zhang 197121   129609 2026-12-07_02:05:55 ../View/CharacterSimulateManage/CommunicateCtrlForm.cpp
+-rw-r--r-- 1 zhang 197121    12431 2026-12-07_02:05:55 ../View/CharacterSimulateManage/CommunicateCtrlForm.h
+-rw-r--r-- 1 zhang 197121    20376 2026-12-07_02:02:55 ../View/CharacterSimulateManage/CommunicateCtrlForm.ui
+-rw-r--r-- 1 zhang 197121    41545 2026-12-07_02:05:56 ../View/MainWindow.cpp
+```
+
+三条同时满足：error=0 ✔ / exe 晚于所有源文件 ✔ / 日志里有该 .cpp 的编译行（不是复用旧 .o，`.o` 时间 02:06:20–02:06:21 同步刷新）✔
+
+### 3.2 改动确实进了产物（不靠“看着改了”）
+
+```
+btn_jzSelf in generated ui_CommunicateCtrlForm.h: 0
+btnStop   in generated ui_CommunicateCtrlForm.h: 0
+btnJCQ    in generated ui_CommunicateCtrlForm.h: 7
+on_btnStop_clicked in moc_CommunicateCtrlForm.cpp: 0        ← 槽声明删干净了
+menu-text hits: 1   ("单寄存器读写" 按 UTF-16LE 在 View.exe 里命中 1 次)
+control hits:   0   (对照用的假串命中 0，证明上面那次命中不是误报)
+```
+
+### 3.3 新增行没带新告警
+
+`build-r3-3.log` 里 MainWindow.cpp 的两条 warning 是既有的 `MainWindow.cpp:552`/`599 unused variable 'ret'`，不在我加的 572/577–579 行；`CommunicateCtrlForm.h` 无告警。
+
+---
+
+## 4. 派单需要我纠正的 4 点
+
+**4.1 `claim` 命令不存在 —— 我按“先取证”的本意执行，登记动作没做成**
+
+```
+$ command -v claim   → (no claim in PATH)
+$ grep -rln "\bclaim\b" checks scripts RGA_YYBD/src RGA_YYBD/checks → (无入口)
+```
+
+动手前我直接取证替代登记，原文：
+
+```
+View/CalibrationManage/CalibrationCtrlForm.cpp:398:    CommonApi::instance()->stop();      // 在 on_btnStop_clicked() 内
+View/Tool/CommonApi.cpp:57-60:  void CommonApi::stop() { stopFlow(whichFlowRun()); }
+另外还有一处同调用：View/CharacterSimulate/CtrlParaForm.cpp:626:    CommonApi::instance()->stop();
+```
+
+结论：删掉本页 btnStop 不丢“停止”能力（定标页 + 工作模式页各有一个入口，调的是同一句单例）。**如果你要求这一条必须走 claim 才能动手，那我这条算受阻，改动停在当前状态等你定。**
+
+**4.2 “btn_search 会从 col2 移到 col1” —— 不会**
+
+`uic` 是按 XML 里的显式坐标生成的，删掉 `(1,1)` 不会让后面的格子前移：
+
+```
+$ grep gridLayout_25 ui_CommunicateCtrlForm.h
+282: gridLayout_25->addWidget(btnJCQ,      0, 0, 1, 1);
+286: gridLayout_25->addItem (verticalSpacer,0, 1, 1, 1);
+299: gridLayout_25->addWidget(cmb_dbchoose,0, 2, 1, 1);
+306: gridLayout_25->addWidget(btn_db,      0, 3, 1, 1);
+314: gridLayout_25->addWidget(btn_jz,      1, 0, 1, 1);
+321: gridLayout_25->addWidget(btn_search,  1, 2, 1, 1);   ← 仍在 col2
+328: gridLayout_25->addWidget(btn_paraSave,1, 3, 1, 1);
+```
+
+即：`(1,1)` 现在是空洞、`(2,0)` 随行删除后第 2 行整行空。留白归你下一轮和用户定，我没调布局。
+
+**4.3 派单给的编译命令原样跑会挂，我改了一处（只动构建方式，没动源码）**
+
+第一次跑 build-r3-2 时（qmake 后直接 `mingw32-make -j 8`）失败，原始报错：
+
+```
+C:\Qt\...\moc.exe … -I"C:\Program Files (x86)\Microsoft Visual Studio 14.0\VC\INCLUDE" … CommunicateCtrlForm.h -o moc_CommunicateCtrlForm.cpp
+/usr/bin/sh: line 1: C:QtQt5.12.125.12.12mingw73_64binmoc.exe: command not found
+mingw32-make[1]: *** [Makefile:5368: moc_CommunicateCtrlForm.cpp] Error 127
+```
+
+真因：Makefile 里 moc 那行的 `-I"C:\Program Files (x86)\…"` 带括号，make 判定需要 shell，于是走 `SHELL=/usr/bin/sh`，反斜杠被当转义吃掉；uic 那行没有括号、make 直连执行所以正常（第 1 次编译没暴露）。确定复现：
+
+```
+$ /usr/bin/sh -c 'C:\Qt\Qt5.12.12\5.12.12\mingw73_64\bin\moc.exe -v'
+/usr/bin/sh: line 1: C:QtQt5.12.125.12.12mingw73_64binmoc.exe: command not found   (exit=127)
+```
+
+改法（构建侧，不碰源码、不改 Makefile）：View 段用 `mingw32-make -f Makefile -j 8 SHELL=cmd.exe`，顶层再用默认 shell 跑一遍确认全绿。**第一次失败的 `build-r3-2.log` 已被第二次成功日志覆盖**，上面的报错是我当时抓下来的原文，不是事后补的。
+
+**4.4 `.h:234` 不在 `private slots:` 区** —— `slotShowRegForm()` 实为 `private:` 普通成员（`private slots:` 从 246 起）。不影响结论：同一类的成员函数互调不受访问限制，`showRegFormFromMenu()` 内联包装编译通过（证据见 §3.1）。
+
+---
+
+## 5. 未做 / 未验证
+
+- **界面一次没点过**。没运行 View.exe，没点菜单，没开寄存器窗（按项目 AGENTS.md §3，界面试跑权归人）。
+- 菜单新增第 4 项的真机下拉宽度/弹出位置没验证（只在二进制里确认了字符串存在）。
+- 隐藏 `btnJCQ` 后 `gridLayout_25` 第 0 行第 0 列的视觉留白没评估。
+- 删除 btnStop 后“点停止立刻恢复按钮”的时序变化没在真机验证（代码层结论见 §6.2）。
+- 没跑 `checks/verify-*.sh`、`verify_widget_values.py`（不在本单判据内，且与本改无关）。
+- 没 commit、没 push、没 stash、没碰 archive/。
+
+---
+
+## 6. 风险（最可能怎么坏）
+
+1. **最可能：现场找不到“停止”**。本页不再有停止按钮，只剩定标页与工作模式页。这是产品行为变化，不是缺陷——但操作员习惯在这页停，会当场懵。
+2. **次可能：按钮灰着不恢复**。原来 `on_btnStop_clicked()` 里有一句 `emit signalUIChange(true)`，点下去立刻恢复；现在只能等流程模块发 `stopSig`（`CalibrationApi.cpp:76/81/441`、`CheckSelfApi.cpp:28`、`AdjustApi.cpp:28`、`BideApi.cpp:2295` → `CommunicateCtrlForm.cpp:272` 的 lambda → 284 行 `emit signalUIChange(true)`）。我核了 4 个 API 都有发，**但没实际跑过**；万一某条流程中途异常退出且不发 `stopSig`，本页按钮会一直灰到下次成功流程。
+3. **菜单项是 toggle，没有勾选态**。`slotShowRegForm()` 是 show/hide 切换，原按钮也一样；换成菜单后点第二次会把窗口收掉，操作员可能以为“点了没反应”。
+4. `connect(ui->btnJCQ, &QPushButton::clicked, …)` 现在是死连接（按钮已隐藏），留着是为了不动 `.cpp:208`，无副作用但属于隐患式保留。
+
+---
+
+## 7. 自检清单（逐条）
+
+| 问 | 答（命令核实） |
+|---|---|
+| initBtnGrp 里还剩几个 addButton | **5**（`sed -n '/initBtnGrp/,/^}/p' \| grep -c addButton` → 5）：ids 0/1/3/4/5 |
+| changeUiState 里还剩几个 objectName 比较 | **1**（只剩 `"btnJCQ"`） |
+| mRegInfoForm 的 owner 有没有变 | **没变**：`initUI()` 里 `mRegInfoForm = new RegInfoForm();`（无父对象），析构里 `if (mRegInfoForm) delete mRegInfoForm;`，整段未动 |
+| 析构函数有没有动 | **没动**，`~CommunicateCtrlForm()` 91–104 行原文未变 |
+| btn_jz 有没有被碰 | **没碰**：`.cpp:2314` `ui->btn_jz->setDisabled(true)`、`.cpp:2318` `on_btn_jz_clicked()`、`.ui:484` 定义全部原样；`btn_db`/`cmb_dbchoose` 同样未动 |
+| btn_paraSave 为什么保留 | 派单未列入；它是本页唯一的参数保存入口（`on_btn_paraSave_clicked` → `slotSavePara()`，另有 3 处流程前置调用 2454/2480/2504），删了直接断功能。仍留在 `.ui` 与 `initBtnGrp`（id=1） |
+
+最终作用域（同一条命令）：
+
+```
+$ git diff --name-only
+InstrumentControl/subCtrl/VnaController.cpp        ← 别人的
+InstrumentControl/subCtrl/VnaController.h          ← 别人的
+View/CharacterSimulateManage/CommunicateCtrlForm.cpp   ← 我的
+View/CharacterSimulateManage/CommunicateCtrlForm.h     ← 我的
+View/CharacterSimulateManage/CommunicateCtrlForm.ui    ← 我的
+View/MainWindow.cpp                                    ← 我的
+View/VnaDebug/VnaDebugDialog.cpp                   ← 别人的
+View/VnaDebug/VnaDebugDialog.h                     ← 别人的
+$ git status --porcelain | grep '^??'
+?? archive/
+```
+
+工作量：`CommunicateCtrlForm.cpp | 13 +-`、`CommunicateCtrlForm.h | 4 +-`、`CommunicateCtrlForm.ui | 26 -`、`MainWindow.cpp | 4 +`。白名单外零改动（未跟踪的 `CommunicateCtrlForm.cpp.{WSdbbC,vxxNux,PPKsha}` 是既有备份文件，我没有创建也没有修改，`git status` 里看不到是因为被忽略）。
+
+---
+
+## 8. 需要你点头的一点
+
+`claim` 命令在本机不存在（§4.1 有探测输出）。我没有为了“走流程”去改方案或碰白名单外文件，而是把等价证据直接贴在报告里。**你要求这条必须走 claim 才允许删 btnStop，就说一声，我把 btnStop 那 5 处回退，改成只交 btn_jzSelf + btnJCQ 两件。**

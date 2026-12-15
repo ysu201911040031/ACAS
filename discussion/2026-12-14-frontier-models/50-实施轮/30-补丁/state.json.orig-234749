@@ -1,0 +1,618 @@
+{
+  "nodes": {
+    "qss-cctabs-style": {
+      "created_at": "2026-12-09 20:49:06",
+      "state": "active",
+      "version": 1,
+      "allowed_paths": [
+        "resources/qss/modules.qss"
+      ],
+      "done_when": [
+        "ccTabs>QTabBar::tab 基础段仅剩 1 处（现为 2）",
+        "ccTabs 选中态含 font-weight:600（与 calibTabs 一致）",
+        "ccTabs 三态关键字与 calibTabs 逐属性一致",
+        "modules.qss 仍可被 Qt 解析（花括号配平）",
+        "git diff --name-only 仅 resources/qss/modules.qss"
+      ],
+      "clauses": {
+        "strict": [
+          {
+            "text": "只许改 resources/qss/modules.qss",
+            "why": "越界即不合格"
+          },
+          {
+            "text": "不许改 .ui 文件",
+            "why": "控件结构不在本任务范围"
+          },
+          {
+            "text": "不许 push",
+            "why": "用户 2026-12-09 明令"
+          }
+        ],
+        "advisory": [
+          {
+            "text": "页签 padding 与 calibTabs 完全一致",
+            "why": "若实测溢出可回退保留原 padding"
+          }
+        ],
+        "ignored": [
+          {
+            "text": "modules.qss:691 注释『约430px宽』已过期（实测888px）",
+            "why": "本轮不修注释"
+          }
+        ]
+      },
+      "rationale": "只改一个文件：modules.qss 里 ccTabs 的页签三态有两段同特异性规则（L1251-1274 与 L1681-1693），后者靠位置覆盖前者，把 T2-B9 已对齐 calibTabs 的白字600改回青字。修法是删掉重复段并让保留段与 calibTabs 逐属性对齐，因此不需要动 .ui / .cpp / 其它 qss。",
+      "risks": "① 若还有第三处规则覆盖，改完仍不生效 —— 已用 grep 确认 ccTabs>tab 恰好 2 段；② 删 margin-right 后 9 个页签可能贴太近或反而更宽松 —— 当前余量约 46px，删除后余量增至约 64px，不会溢出；③ 二级页签被误染 —— 保留 '>' 直子选择器，已由 T2-B9 注释记录过该回归",
+      "assumptions": [
+        "页签条可视宽约 888px（截图像素实测，非 sizeHint 实测）；本任务不新增任何水平尺寸，故该不确定性不影响结论"
+      ],
+      "out_of_scope": [
+        "不改 .ui 控件结构",
+        "不改 base.qss/theme.qss/regprobe.qss",
+        "不改 CalibrationCtrlForm",
+        "不碰工作区已有 8 个未提交文件",
+        "不 push"
+      ],
+      "confirmed_at": "2026-12-09 20:50:27",
+      "review_log": [
+        {
+          "at": "2026-12-09 20:49:36",
+          "action": "review",
+          "by": "reviewer"
+        },
+        {
+          "at": "2026-12-09 20:50:27",
+          "action": "active",
+          "by": "WorkBuddy",
+          "self_approved": true,
+          "mode": "auto",
+          "why": "用户 2026-12-09 逐字授权『任务权限：本任务全权负责，你开始调研执行吧』，且改动仅限单个 QSS 文件的样式段，不含结构/删除/推送",
+          "risk": "最坏情况：页签样式改后与预期不符（颜色/字重/间距不对）。不会导致编译失败（纯样式），不会丢数据，不影响其它页面",
+          "revert": "git -C H:/workSpace/QT/YYBD/YYDB2406/YYDB2406 checkout -- resources/qss/modules.qss（工作区当前对该文件无未提交改动，可安全还原）"
+        }
+      ],
+      "author": "WorkBuddy",
+      "drafted_at": "2026-12-09 20:49:06",
+      "confirmed_by": "WorkBuddy",
+      "workdir": "H:\\agent\\ACAS\\work\\qss-cctabs-style",
+      "self_approved": true,
+      "mode": "auto",
+      "claims": [
+        {
+          "at": "2026-12-09 20:56:58",
+          "text": "modules.qss 里 ccTabs 一级页签基础规则只剩 1 处，改动前是 2 处同特异性重复段",
+          "kind": "fact",
+          "text_norm_hash": "5da00149397006b8",
+          "verify": "C:/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe H:/agent/ACAS/work/qss-cctabs-style/03-记录/verify_cctabs_base_rule_count.py",
+          "verify_sig": "eff0a65db076543e",
+          "expect": "1",
+          "exit": 0,
+          "evidence_file": "03-记录/evidence/001.txt",
+          "evidence_sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+          "output_chars": 2,
+          "output_lines": 1,
+          "output_head": "1",
+          "claimed_n": null,
+          "matched": true,
+          "cwd": "H:/workSpace/QT/YYBD/YYDB2406/YYDB2406",
+          "node": "qss-cctabs-style"
+        },
+        {
+          "at": "2026-12-09 20:57:22",
+          "text": "ccTabs 三态（base/hover/selected）与 calibTabs 逐属性一致，selected 含 font-weight:600 与青下划线",
+          "kind": "fact",
+          "text_norm_hash": "e6fae0fceeeb73e2",
+          "verify": "C:/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe H:/agent/ACAS/work/qss-cctabs-style/03-记录/verify_cctabs_alignment.py",
+          "verify_sig": "fdd5614395c8878c",
+          "expect": "RESULT: ALL_OK",
+          "exit": 0,
+          "evidence_file": "03-记录/evidence/002.txt",
+          "evidence_sha256": "9cafd6eba82897187f3bfc0a055f2e3057ed8a406bcbc15350978fd72f68088f",
+          "output_chars": 194,
+          "output_lines": 7,
+          "output_head": "[OK] selected 三态 含 font-weight: 600\n[OK] selected 三态 含 #00e5ff\n[OK] selected 三态 含 #e8f0f8",
+          "claimed_n": null,
+          "matched": true,
+          "cwd": "H:/workSpace/QT/YYBD/YYDB2406/YYDB2406",
+          "node": "qss-cctabs-style"
+        },
+        {
+          "at": "2026-12-09 20:57:55",
+          "text": "本轮改动只落在 resources/qss/modules.qss，其余 8 个未提交文件的 mtime 早于开工时间",
+          "kind": "fact",
+          "text_norm_hash": "baeaf50f301306a2",
+          "verify": "C:/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe H:/agent/ACAS/work/qss-cctabs-style/03-记录/verify_only_target_file.py",
+          "verify_sig": "e5838d967ed1243a",
+          "expect": "RESULT: ONLY_TARGET",
+          "exit": 0,
+          "evidence_file": "03-记录/evidence/003.txt",
+          "evidence_sha256": "c17c79612e7b500be01f8b8ab2ac127111421f2f620cab19b1d317b991291bf1",
+          "output_chars": 563,
+          "output_lines": 12,
+          "output_head": "git diff --name-only 共 9 个文件\n  12-09 19:16:02 早于开工  View/CharacterSimulateManage/CommunicateCtrlForm.cpp\n  12-09 18:35:09 早于开工  View/CharacterSimulateManage/CommunicateCtrlForm.h",
+          "claimed_n": null,
+          "matched": true,
+          "cwd": "",
+          "node": "qss-cctabs-style"
+        },
+        {
+          "at": "2026-12-09 21:05:55",
+          "text": "二级页签 tabFreq/tabWidget_gf/turnTabWidget 的收紧规则 padding 6px 10px 与 margin-right 2px 仍全部生效，未被本轮改动牵连",
+          "kind": "fact",
+          "text_norm_hash": "b8e1e27903c931f8",
+          "verify": "C:/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe H:/agent/ACAS/work/qss-cctabs-style/03-记录/verify_secondary_tabs_safe.py",
+          "verify_sig": "aab132fdbc01b610",
+          "expect": "RESULT: SECONDARY_SAFE",
+          "exit": 0,
+          "evidence_file": "03-记录/evidence/004.txt",
+          "evidence_sha256": "879748745a0fe8a6dac4ad5c3ec5b57e943a790e42d3ec5d029db6d5199eda06",
+          "output_chars": 395,
+          "output_lines": 6,
+          "output_head": "[OK] #tabFreq -> padding: 6px 10px; margin-right: 2px;\n[OK] #tabWidget_gf -> padding: 6px 10px; margin-right: 2px;\n[OK] #turnTabWidget -> padding: 6px 10px; margin-right: 2px;",
+          "claimed_n": null,
+          "matched": true,
+          "cwd": "H:/workSpace/QT/YYBD/YYDB2406/YYDB2406",
+          "node": "qss-cctabs-style"
+        }
+      ],
+      "budget": {
+        "turns": 6,
+        "tokens": 0,
+        "history": [
+          {
+            "at": "2026-12-09 20:56:58",
+            "kind": "claim",
+            "turns": 1,
+            "tokens": 0
+          },
+          {
+            "at": "2026-12-09 20:57:22",
+            "kind": "claim",
+            "turns": 1,
+            "tokens": 0
+          },
+          {
+            "at": "2026-12-09 20:57:55",
+            "kind": "claim",
+            "turns": 1,
+            "tokens": 0
+          },
+          {
+            "at": "2026-12-09 20:59:58",
+            "kind": "receipt",
+            "turns": 1,
+            "tokens": 0
+          },
+          {
+            "at": "2026-12-09 21:05:55",
+            "kind": "claim",
+            "turns": 1,
+            "tokens": 0
+          },
+          {
+            "at": "2026-12-09 21:06:37",
+            "kind": "receipt",
+            "turns": 1,
+            "tokens": 0
+          }
+        ]
+      },
+      "receipts": [
+        {
+          "status": "partial",
+          "changed": [
+            "resources/qss/modules.qss"
+          ],
+          "evidence": [
+            "python verify_cctabs_base_rule_count.py（cwd=YYDB2406）→ 输出 '1'，改前为 2 段同特异性重复规则",
+            "python verify_cctabs_alignment.py（cwd=YYDB2406）→ RESULT: ALL_OK，base/hover/selected 三态与 calibTabs 逐属性一致，exit=0",
+            "python verify_only_target_file.py → RESULT: ONLY_TARGET，git diff 里除 modules.qss 外 8 个文件 mtime 均早于开工时间 20:45",
+            "python -c 花括号统计 → open 250 / close 250（配平），引号 586（偶数）",
+            "git diff --stat -- resources/qss/modules.qss → 1 file changed, 21 insertions(+), 23 deletions(-)"
+          ],
+          "not_done": [
+            "没有编译验证 —— 本轮按规矩先请示（跑什么/验什么/影响面），未获批准前不跑构建。qss 改动只影响样式，不影响编译，但 exe 内嵌 qrc 需重新构建才生效",
+            "没有界面点验 —— 界面点验归用户。且截图与当前 QSS 存在差异（见下），需重新构建后才能确认最终效果"
+          ],
+          "next": "① 请用户批准后编译（build-win 目录，验证 error=0 且 exe 晚于 qss）；② 用户点验「定标参数管理」页看 9 个页签是否与「标定关系」页一致；③ 确认后再决定是否提交（不 push）",
+          "budget": {
+            "turns": 1,
+            "tokens": 0
+          },
+          "_notes": [
+            "截图与 QSS 不一致的实测：用户提供的截图里，第 1 个页签（调制控制组合）显示为青色文字 #00e5ff + 2px 青下划线，其余 8 个为灰蓝 #8aa5c5。而改动前的 QSS 末段规则（c554d96）正是「选中=青字 #00e5ff」——说明截图对应的 exe 就是改动前状态，与 QSS 一致。我最初扫描时跳过了第 1 个页签导致误判「没有选中态」，已修正。",
+            "构建产物 Bin/MinGW/Debug/View.exe 时间 2026-12-09 19:21:32，晚于 modules.qss 的 12-08 12:01:57，但该 exe 内嵌的是改动前的 qss。本轮改完 qss 后必须重新构建才生效。",
+            "发现一处过期注释已一并修正：modules.qss 原「窄面板适配（右侧只有约 430px 宽）」，实测截图右侧面板约 888px，该前提已不成立。"
+          ],
+          "_at": "2026-12-09 20:59:58",
+          "_round": 1
+        },
+        {
+          "status": "partial",
+          "changed": [
+            "resources/qss/modules.qss"
+          ],
+          "evidence": [
+            "python verify_cctabs_base_rule_count.py（cwd=YYDB2406）→ 输出 '1'，改前为 2 段同特异性重复规则",
+            "python verify_cctabs_alignment.py（cwd=YYDB2406）→ RESULT: ALL_OK，base/hover/selected 三态与 calibTabs 逐属性一致，exit=0",
+            "python verify_only_target_file.py → RESULT: ONLY_TARGET，git diff 里除 modules.qss 外 8 个文件 mtime 均早于开工时间 20:45",
+            "python verify_secondary_tabs_safe.py → RESULT: SECONDARY_SAFE，tabFreq/tabWidget_gf/turnTabWidget 的 6px 10px + margin-right 仍在位",
+            "python -c 花括号统计 → open 250 / close 250（配平），引号 586（偶数）",
+            "git diff --stat -- resources/qss/modules.qss → 1 file changed, 25 insertions(+), 26 deletions(-)"
+          ],
+          "not_done": [
+            "没有编译验证 —— 本轮按规矩先请示（跑什么/验什么/影响面），未获批准前不跑构建。qss 改动只影响样式不影响编译，但 exe 内嵌 qrc 需重新构建才生效",
+            "没有界面点验 —— 界面点验归用户，且未构建前无法确认最终效果"
+          ],
+          "next": "① 请用户批准后编译（build-win 目录，验证 error=0 且 exe 晚于 qss）；② 用户点验「定标参数管理」页 9 个页签是否与「标定关系」页同款；③ 点验通过后再决定提交（不 push）",
+          "budget": {
+            "turns": 1,
+            "tokens": 0
+          },
+          "_notes": [
+            "【自己发现并修复的回归风险，必须记】原 L693 写的是 `#ccTabs QTabBar::tab{...}`（**不带 >**），它会命中 ccTabs 内所有 QTabBar，包括二级的 tabFreq / tabWidget_gf / turnTabWidget（12+ 个页签）。我第一版把整条删掉了，那会让二级页签从 6px 10px 退回 7px 16px，每个 +12px 宽 → 正是 T2-B9 注释里记过的回归（turnTabWidget 12 个页签放不下，冒滚动箭头，「展开收藏」被挤出画面）。已改为按二级容器 objectName 精确限定，一级页签不再受这段影响。",
+            "截图与 QSS 的一致性：用户截图里第 1 个页签青字+青下划线、其余灰蓝，与改动前 QSS（c554d96 那段规定选中=青字 #00e5ff）吻合，可作 before 基线。",
+            "无法确认当前 exe 内嵌的是哪版 qss：qrc_qss.cpp 是 zlib 压缩字节数组，明文 grep 必然为 0；二进制 grep 只能命中零散未压缩字符串，不能证明整段规则在不在。所以「必须重新构建」不是估计，是唯一确定途径。",
+            "作废的判断记录：我最初扫描截图时从 x>=1125 起取样，把第 1 个页签漏掉了，得出「这个 ccTabs 根本没有选中态」的错误结论。实际 currentIndex=0 且第 1 个页签就是选中态。写判据前真跑一遍才发现的。",
+            "发现一处过期注释并已修正：modules.qss 原写「窄面板适配（右侧只有约 430px 宽）」，截图像素实测右侧面板约 888px，该前提已不成立。"
+          ],
+          "_at": "2026-12-09 21:06:37",
+          "_round": 2
+        }
+      ],
+      "skipped": [
+        {
+          "at": "2026-12-09 20:59:58",
+          "item": "没有编译验证 —— 本轮按规矩先请示（跑什么/验什么/影响面），未获批准前不跑构建。qss 改动只影响样式，不影响编译，但 exe 内嵌 qrc 需重新构建才生效",
+          "reason": "blocked",
+          "reason_text": "回收单里 not_done",
+          "why": "没有编译验证 —— 本轮按规矩先请示（跑什么/验什么/影响面），未获批准前不跑构建。qss 改动只影响样式，不影响编译，但 exe 内嵌 qrc 需重新构建才生效",
+          "tried": "",
+          "next": "next-round",
+          "status": "open"
+        },
+        {
+          "at": "2026-12-09 20:59:58",
+          "item": "没有界面点验 —— 界面点验归用户。且截图与当前 QSS 存在差异（见下），需重新构建后才能确认最终效果",
+          "reason": "blocked",
+          "reason_text": "回收单里 not_done",
+          "why": "没有界面点验 —— 界面点验归用户。且截图与当前 QSS 存在差异（见下），需重新构建后才能确认最终效果",
+          "tried": "",
+          "next": "next-round",
+          "status": "open"
+        },
+        {
+          "at": "2026-12-09 21:06:37",
+          "item": "没有编译验证 —— 本轮按规矩先请示（跑什么/验什么/影响面），未获批准前不跑构建。qss 改动只影响样式不影响编译，但 exe 内嵌 qrc 需重新构建才生效",
+          "reason": "blocked",
+          "reason_text": "回收单里 not_done",
+          "why": "没有编译验证 —— 本轮按规矩先请示（跑什么/验什么/影响面），未获批准前不跑构建。qss 改动只影响样式不影响编译，但 exe 内嵌 qrc 需重新构建才生效",
+          "tried": "",
+          "next": "next-round",
+          "status": "open"
+        },
+        {
+          "at": "2026-12-09 21:06:37",
+          "item": "没有界面点验 —— 界面点验归用户，且未构建前无法确认最终效果",
+          "reason": "blocked",
+          "reason_text": "回收单里 not_done",
+          "why": "没有界面点验 —— 界面点验归用户，且未构建前无法确认最终效果",
+          "tried": "",
+          "next": "next-round",
+          "status": "open"
+        }
+      ]
+    },
+    "calib-flows-refactor": {
+      "created_at": "2026-12-10 00:17:58",
+      "state": "draft",
+      "version": 1,
+      "allowed_paths": [
+        "View/CalibrationManage/CalibFlow.h",
+        "View/CalibrationManage/CalibFlow.cpp"
+      ],
+      "done_when": [
+        "编译 error=0",
+        "4个类零改动",
+        "writeCsvRow 无条件"
+      ],
+      "clauses": {
+        "strict": [],
+        "advisory": [],
+        "ignored": []
+      },
+      "rationale": "阶段1抽基类",
+      "risks": "改父类波及子类",
+      "assumptions": [],
+      "out_of_scope": [],
+      "confirmed_at": null,
+      "review_log": [],
+      "author": "WorkBuddy",
+      "drafted_at": "2026-12-10 01:47:43",
+      "confirmed_by": null
+    },
+    "taskflow": {
+      "created_at": "2026-12-10 15:44:30",
+      "state": "active",
+      "version": 1,
+      "allowed_paths": [
+        "src/TaskSpec.h",
+        "src/TaskSpec.cpp",
+        "src/TaskQueue.h",
+        "src/TaskQueue.cpp",
+        "src/TaskRunner.h",
+        "src/TaskRunner.cpp",
+        "tests/tests_main.cpp",
+        "taskflow.pro",
+        "tests/tests.pro",
+        "README-交接说明.md",
+        "src/TaskLog.h",
+        "src/TaskLog.cpp",
+        "src/TaskGateway.h",
+        "src/TaskGateway.cpp",
+        "src/TaskState.h",
+        "src/TaskState.cpp"
+      ],
+      "done_when": [
+        "编译 error=0 且日志含 TaskSpec/TaskQueue/TaskRunner 三条编译行",
+        "taskflow_tests.exe 退出码 0 且输出含 FAIL 0 且断言总数>80",
+        "反例逐条带具体原因串（≥6 类）",
+        "有断言证明暂停期间 timeoutMs 不消耗",
+        "队列第 33 条被拒且给原因串；同 requestId 两次返回同一 instanceId",
+        "给出 libtaskflow.a 与 taskflow_tests.exe 的绝对路径+时间戳+大小",
+        "README §7 状态表三行按真实情况更新，未完成项保持 ⬜ 并写差什么",
+        "全工程只有一套命名空间 taskflow（不得残留 namespace task）"
+      ],
+      "clauses": {
+        "strict": [
+          {
+            "text": "只许改 allowed_paths 列出的 10 个文件（运行期产物目录与 build 目录除外）",
+            "why": "越界即不合格"
+          },
+          {
+            "text": "不改 View/ 任何文件",
+            "why": "并行会话在改"
+          },
+          {
+            "text": "不改 YYDB2406/TaskLib/ 任何文件",
+            "why": "那是只读参考 demo"
+          },
+          {
+            "text": "不 git add/commit/push",
+            "why": "本轮只落 taskflow/"
+          },
+          {
+            "text": "kind=scan 一律拒",
+            "why": "契约 13:28 已废弃"
+          },
+          {
+            "text": "items[].value 只能是整数字面量",
+            "why": "契约不变式 3"
+          },
+          {
+            "text": "执行器不直写寄存器，只经 regprobe",
+            "why": "Runner::契约不变式 1"
+          },
+          {
+            "text": "不许把 YYDB_ROOT/Global/src 加进 INCLUDEPATH",
+            "why": "实测爆 Qt 内部错"
+          },
+          {
+            "text": "YYDB_ROOT 保持绝对路径字面量",
+            "why": "qmake 会吃掉 .."
+          },
+          {
+            "text": "全工程统一 namespace taskflow，不留 namespace task",
+            "why": "避免两套并存"
+          },
+          {
+            "text": "TaskState 的 80 条断言一条都不许删或改弱",
+            "why": "那是已验收基线"
+          }
+        ],
+        "advisory": [
+          {
+            "text": "TaskQueue 落盘目录位置可自定",
+            "why": "只要写清理由"
+          },
+          {
+            "text": "instrument/turn 可保持声明意图不真下发",
+            "why": "无硬件，但必须标 NOT_IMPLEMENTED"
+          }
+        ],
+        "ignored": [
+          {
+            "text": "README-交接说明.md §4 里'必须补 fromUtf8 与 turn 白名单'两条",
+            "why": "实测已存在，本轮不需做"
+          }
+        ]
+      },
+      "rationale": "taskflow 是独立静态库工程，S2/S3/S4 三个模块各自新增 .h/.cpp；tests_main.cpp 是唯一自测入口（现有 80 条断言在此），必须扩充才能证明反例被拒与暂停语义；两个 .pro 要加新增源文件；README §7 状态表是本轮交付的诚实性证据，必须更新。命名空间必须统一：taskflow/src/TaskState.h:22 已是 namespace taskflow，tests_main.cpp:17 是 using namespace taskflow，而 demo TaskSpec.h:25 / TaskRunner.h:26 是 namespace task，复制过来会造成两套并存。",
+      "risks": "①TaskSpec 依赖 YYDB2406/View/RegProbe 的 CatalogLoader，若 taskflow.pro 的 INCLUDEPATH 不足以编过，会卡在头文件链——补救是只加具体子目录，绝不放 Global/src；②TaskRunner 复制 demo 时若连带把 runWait 的 QElapsedTimer 语义照抄，暂停缺陷会静默复现，只有那条断言能抓出来；③instrument/turn 两类步骤本轮无硬件，若写成 return true 会被上层误判成功，必须明确标 NOT_IMPLEMENTED；④改命名空间时若只改 .h 没改 .cpp，会出现声明与定义分属两个 namespace，链接期才报 undefined reference。",
+      "assumptions": [
+        "taskflow.pro 现有 INCLUDEPATH（src / YYDB_ROOT/Include / View/RegProbe / SignalProcessBoard/src / Communication/src）足以编译 TaskSpec；regprobe::Runner 可直接实例化（demo 已这么做）；tests.pro 可承载新增断言"
+      ],
+      "out_of_scope": [
+        "不做 TaskLog(S5)",
+        "不做 UI(S6)",
+        "不搬进 View",
+        "不改 RegProbe 任何文件",
+        "不 git commit/push",
+        "不真连仪器",
+        "不动 TaskState 已有的 80 条断言（只许增）"
+      ],
+      "confirmed_at": "2026-12-10 15:45:24",
+      "review_log": [
+        {
+          "at": "2026-12-10 15:44:34",
+          "action": "review",
+          "by": "reviewer"
+        },
+        {
+          "at": "2026-12-10 15:44:55",
+          "action": "reject",
+          "by": "reviewer",
+          "from": "review",
+          "reasons": [
+            "P0: allowed_paths 漏了「命名空间统一」这条硬要求——taskflow/src/TaskState.h:22 是 namespace taskflow，而 demo TaskSpec.h:25 / TaskRunner.h:26 是 namespace task，tests_main.cpp:17 用的是 using namespace taskflow。直接复制过来会有两套命名空间并存，且 TaskSpec 的 Kind 与 TaskState 的 TaskState 分属不同 namespace，DSH 只能自己猜。必须在契约里写死：复制后统一为 namespace taskflow，并把 tests_main.cpp 的 using 调整一致。",
+            "P1: allowed_paths 只有 10 个源文件，但 S3 要求「每次状态迁移落盘一份实例 JSON」——落盘目录（如 taskflow/state/）不在白名单内，DSH 一写就判越界。必须写明「运行期产物目录与 build 目录不受 allowed_paths 限制」。"
+          ]
+        },
+        {
+          "at": "2026-12-10 15:45:07",
+          "action": "review",
+          "by": "reviewer"
+        },
+        {
+          "at": "2026-12-10 15:45:24",
+          "action": "active",
+          "by": "WorkBuddy-manager",
+          "self_approved": true,
+          "mode": "auto",
+          "why": "用户 2026-12-10 15:35 逐字授权『加载ACAS，指派dsh干活，完成下面方案』——即要求我把 taskflow S2~S4 派下去并跑通。本契约 10 条路径全在 H:/workSpace/QT/YYBD/taskflow/ 内，不含删除动作，无真不可逆操作；驳回 1 次后已补命名空间与产物目录两条 P0/P1。按 ACAS 2026-12-06 修订（有边界+有留痕+有后果即可自批），本条满足。",
+          "risk": "最坏情况：DSH 把 demo 代码复制过来后命名空间改一半，编译期报 undefined reference（可当场看出）；或 TaskQueue 落盘目录选在 taskflow/ 外（越界，review-paths 会抓）。均不含数据丢失、不含改动主仓 View/，也不 push。",
+          "revert": "git 无从回退（taskflow/ 未被 git 跟踪，实测 git ls-files --error-unmatch taskflow 报 pathspec 不匹配）。回退方式为文件级：删掉本轮新增的 src/TaskSpec.* src/TaskQueue.* src/TaskRunner.* 并把 tests_main.cpp / 两个 .pro / README 恢复到 2026-12-10 15:14 的基线（基线可用 Read 逐字核对：TaskState 80 条断言自测可独立复跑，作为回归锚点）。TaskState.{h,cpp} 本轮不动。"
+        }
+      ],
+      "author": "WorkBuddy(执行方代理起草)",
+      "drafted_at": "2026-12-10 15:45:03",
+      "confirmed_by": "WorkBuddy-manager",
+      "reject_count": 1,
+      "workdir": "C:\\Users\\zhang\\WorkBuddy\\spaces\\2026_12_02_03-33-51\\work\\taskflow",
+      "self_approved": true,
+      "mode": "auto",
+      "extend_log": [
+        {
+          "at": "2026-12-10 17:08:03",
+          "added": [
+            "src/TaskLog.h",
+            "src/TaskLog.cpp",
+            "src/TaskGateway.h",
+            "src/TaskGateway.cpp"
+          ],
+          "why": "第三轮把 S4 做完整：TaskLog(JSONL 落盘) 与 instrument/turn 网关接口是本轮新增的四个文件。上一轮已把 instrument/turn/repeat 标为 NOT_IMPLEMENTED 并挂账，本轮接门面必须先有网关抽象层，否则 TaskRunner 会硬依赖真门面、无法在不接设备的情况下验证真实代码路径。四个文件全在 taskflow/src/ 内，不含删除动作。",
+          "by": "WorkBuddy",
+          "seq": 1
+        },
+        {
+          "at": "2026-12-10 17:20:02",
+          "added": [
+            "src/TaskState.h",
+            "src/TaskState.cpp"
+          ],
+          "why": "用户 2026-12-10 17:05 选定『改契约加合法入边』。DSH 实测报出真冲突：canTransit 里 Interrupted 只有出边(→Queued/→Cancelled)、没有任何入边，重启恢复无法经状态机进入该状态。解法是给 TaskState 补合法入边（Running/Queued/Preparing → Interrupted），并同步契约 §4.2 表格与状态机断言。这两个文件原为只读基线，本轮按用户裁定放开。",
+          "by": "WorkBuddy",
+          "seq": 2
+        }
+      ]
+    },
+    "system-status-cards": {
+      "created_at": "2026-12-14 18:30:04",
+      "state": "review",
+      "version": 1,
+      "allowed_paths": [
+        "Config/ui/status.json",
+        "Config/ui/schema/status.schema.json",
+        "tools/gen_status_json.py",
+        "tools/check_status_json.py"
+      ],
+      "done_when": [
+        "status.json 与两个真实 .ui 的双向映射报告：每个 QLabel 要么被 JSON 收录并有 objectName 依据，要么在报告里写明排除理由（含 name=label 与同名参数），RX 缺失 13 与 SERVO 多出 12 逐项给出成因与判定，不靠删控件或跳过校验凑绿",
+        "主要项迁移对照：SystemStatusForm.cpp:228-323 的 7 组白名单逐组映射到 JSON sections，附 groups diff（新增、缺失、改名、重排四类计数），无未说明的经验性增删",
+        "校验器能识别并报错退出：未知 version、重复 valueId、未知 bindHost、label/value 控件类型错、非法 span、JSON 截断；六个负向用例各自原始输出落 03-记录/evidence/ 且退出码非 0",
+        "正向用例：当前 status.json（v2）在同样的校验器下退出码 0，输出写入 03-记录/evidence/",
+        "运行时不新增引用：git diff --name-only 仅含 4 个 allowed_paths 文件；grep -rn status.json --include=*.cpp --include=*.h --include=*.pro 仍为 0 命中",
+        "对象名与回传路径不变：git diff 中 Config/ui/status.json 不含任何 setText、objectName 改名或 cfgHidden 语义变更",
+        "部署副本判据（记录在 03-记录/evidence/ 的部署对照文件中）：分别记录源文件 H:/workSpace/QT/YYBD/YYDB2406/YYDB2406/Config/ui/status.json 与部署副本 H:/workSpace/QT/YYBD/YYDB2406/YYDB2406/Bin/MinGW/Debug/Config/ui/status.json 的绝对路径与 sha256；本轮未执行获批部署时必须明确写 NOT_DEPLOYED，不得把源码校验通过宣称现场生效（此时不要求两个哈希一致）；如以后另获部署批准，则源文件与部署副本哈希必须一致，并记录同步方式与时间；本条不授权本轮刷新或手改部署副本，Bin 副本不进 allowed_paths"
+      ],
+      "clauses": {
+        "strict": [
+          {
+            "text": "不许改 allowed_paths 外文件",
+            "why": "越界即不合格"
+          },
+          {
+            "text": "不许删控件或跳过校验凑绿",
+            "why": "用户明令"
+          },
+          {
+            "text": "不许新增运行时代码引用或改页面行为",
+            "why": "P0 的边界就是行为不变"
+          },
+          {
+            "text": "不许 contract-review 之后自动 active",
+            "why": "批准只能由用户做"
+          },
+          {
+            "text": "不许 reset --hard",
+            "why": "工作区有他人未提交改动"
+          },
+          {
+            "text": "审计证据目录 ACAS work/system-status-cards/03-记录/evidence/ 不计入业务仓 4 文件 allowed_paths，只用于存放本节点的校验原始输出与部署对照记录；除该目录外不得借证据之名写任何业务文件",
+            "why": "管理员 2026-12-14 已确认"
+          },
+          {
+            "text": "部署副本 Bin/MinGW/Debug/Config/ui/status.json 只允许读、不允许写；未获部署批准时必须写 NOT_DEPLOYED，不得宣称现场生效",
+            "why": "管理员 2026-12-14 已确认"
+          }
+        ],
+        "advisory": [
+          {
+            "text": "优先扩展既有 gen/check 脚本而不是新写一套",
+            "why": ""
+          },
+          {
+            "text": "schema 风格对齐既有 params.schema.json",
+            "why": ""
+          },
+          {
+            "text": "主要项差异先出对照再动脑子",
+            "why": ""
+          }
+        ],
+        "ignored": [
+          {
+            "text": "本轮不改 ui-web 派生件",
+            "why": "两条链互不引用"
+          },
+          {
+            "text": "本轮不刷新部署副本",
+            "why": "只能由部署流程重建"
+          }
+        ]
+      },
+      "rationale": "P0 只做三件事：把 status.json 从骨架升级为可核对的展示契约、把映射真相收到生成器与校验器、把主要项白名单从 C++ 搬到 JSON 并留对照。选这 4 个文件是因为：status.json 是唯一展示结构来源；schema 供离线门禁（与项目既有 Config/ui/schema/params.schema.json、workmode.schema.json 同目录同风格）；生成器与校验器是既有工具，扩展而不是新建脚本，避免出现第三条真相。页面行为不变的保证方式是 0 处运行时引用：运行期不读 status.json，所以改它不可能影响界面。第 7 条部署副本判据是管理员 2026-12-14 追加：副本不在可写路径内，但必须被记录，避免源码校验通过被误当成现场生效。",
+      "risks": "生成器重跑会覆盖手工改过的 status.json（原稿必须封存，产物只能由生成器重建）｜name=label 这类通用控件名与同名参数会让 id 唯一性形同虚设，需要 page 级命名空间与排除依据｜配置隐藏项（cfgHidden）在全部视图里被复活，属于语义错而不是计数错｜schema 与 Qt 运行时不一致：schema 只约束离线文件，Qt 侧无校验，两边规则可能漂移｜旧配置（version 1）在部署机被当新配置读，导致回退路径失效｜工作区已有他人改动：两仓共 18 项未提交，生成或校验误跑会污染别人的改动｜部署副本与源文件漂移：源码校验全绿但 Bin 副本仍旧，现场无效；本条已由 done_when 第 7 条约束，但副本仍不在可写范围",
+      "assumptions": [
+        "P0 不新增运行时代码引用，运行期仍不读 status.json，因此页面行为不可能变化（若出现 behavior 变化即为越界）",
+        "正负向用例的原始输出落在 ACAS 节点 03-记录/evidence/ 下：该目录已由管理员 2026-12-14 明确确认为审计证据目录，不计入业务仓 allowed_paths（已写入严格条款）",
+        "name=label 在 PageStatusRx.ui:167 真实存在，P0 收录并保留，不删除控件",
+        "ui-web/js/forms/SystemStatusForm.js 是 qtui_parse.py 生成的派生件，P0 不刷新它，两条链互不引用",
+        "主要项以 SystemStatusForm.cpp:228-323 的 7 组白名单为唯一来源，字段语义以 .ui 的真实标题为准"
+      ],
+      "out_of_scope": [
+        "改 View/SystemStatus/*.cpp/.h/.ui 与 View/View.pro",
+        "新增 StatusCardBuilder、StatusParamCard、StatusResponsiveGrid 或页面骨架",
+        "删除 .ui 控件以让校验变绿",
+        "把寄存器地址、阈值、单位换算、颜色判定写进 JSON",
+        "合并 status.json 与 systemStatusParams.json 的可见性控制",
+        "引入第三方 schema 运行时或非 Qt 技术栈",
+        "手改 Bin/MinGW/Debug/Config 等运行期部署副本，或构建目录",
+        "编译、运行、点界面、下发寄存器"
+      ],
+      "confirmed_at": null,
+      "review_log": [
+        {
+          "at": "2026-12-14 18:55:32",
+          "action": "review",
+          "by": "reviewer"
+        }
+      ],
+      "workdir": "H:\\agent\\ACAS\\work\\system-status-cards",
+      "author": "DSH lead / session-5f8cc84d",
+      "drafted_at": "2026-12-14 18:55:28",
+      "confirmed_by": null
+    }
+  }
+}

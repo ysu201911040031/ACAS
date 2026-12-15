@@ -1,0 +1,13 @@
+02:05:35 目标会话：session-446fd011-cec7-44f3-afd3-398ea6e5e238（投递到既有会话，不新开）
+02:05:35 读到 1 片，计划 1 路并行
+02:05:35 跳板 OK
+02:05:36 可用内存 4989 MB
+02:05:37 [lane0] 启动浏览器 port=9920 profile=lane0-a1-020537
+02:05:38 [lane0] 浏览器就绪 Edg/159.0.4402.55
+02:05:38 [lane0] CDP 已连接 target=BE02D632
+02:05:47 [lane0] 已落到 Host http://127.0.0.1:51526/ (body=412)
+02:05:47 [lane0] 前端已挂载 title='DeepSeek Harness' 可用输入区=1
+02:05:47 [lane0] 访问模式已是完全权限
+02:06:18 [lane0] 第 1 次尝试失败 —— CdpError: 无法进入会话 session-446fd011-cec7-44f3-afd3-398ea6e5e238：{"ok": false, "why": "row-not-found"}
+[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":738,"threshold":50,"scope":"turn","targets":["C:\\Users\\zhang\\WorkBuddy\\spaces\\2026_12_02_03-33-51\\dsh-parallel\\profiles\\lane0-a1-020537"],"targetCount":1}
+02:06:24 结果已写入 C:\Users\zhang\WorkBuddy\spaces\2026_12_02_03-33-51\dsh-parallel\results

@@ -1,0 +1,171 @@
+## 一、三次 skill 加载
+
+**`ponytail`**（3,528 字符）
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+# Ponytail
+```
+**`ultra-mode`**（2,224 字符）
+```
+# Ultra Mode · 极限测试模式
+
+## 这个技能解决什么
+
+模型默认会做隐式成本优化：少搜一次、少跑一次验证、少列两个边界条件、写个「简略版，需要再展开」就收工。多数时候这是对的。
+```
+**`ponytail-debt`**（2,017 字符）
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+Every deliberate ponytail shortcut is marked with a `shortcut:` comment naming
+```
+
+## 二、先说清一件事：**T2 ①②③ 在前两轮已经做了**
+
+| 项 | 状态 |
+|---|---|
+| `cp 2406Project.pro 2406Project.pro.bak` + md5 | ✅ turn 70 做了 |
+| 改 `2406Project.pro`（3 个 SUBDIRS + `.file` + `depends`） | ✅ turn 70 做了 |
+| `cp View/View.pro View/View.pro.bak` + md5 | ✅ turn 71 做了 |
+| 改 `View/View.pro`（INCLUDEPATH + LIBS） | ✅ turn 71 做了 |
+| **T2④ `cd View && qmake && make`** | ❌ **没跑过** |
+| T3 挂主窗口 | ❌ 没做 |
+
+所以本轮我**没有重复改**，只做你要的 T1 四条核查 + 现状核对。
+
+## 三、T1 四条核查（A 级，全部命令输出）
+
+### ① 三个 lib 工程的 TEMPLATE / TARGET / DESTDIR，以及 debug/release 落哪
+
+```
+--- taskflow/taskflow.pro ---
+19:TEMPLATE = lib             21:TARGET   = taskflow
+42:CONFIG(debug, debug|release) {          ← 块里只改 YYDB_LIB，**不动 DESTDIR**
+82:DESTDIR += $$PWD/lib
+
+--- taskflow/ui/taskflowui.pro ---
+14:TEMPLATE = lib   15:CONFIG += staticlib c++11   17:TARGET = taskflowui
+64:DESTDIR += $$PWD/lib
+
+--- taskflow/adapter/taskflowadapter.pro ---
+17:TEMPLATE = lib  18:CONFIG += staticlib c++11   20:TARGET = taskflowadapter
+26:CONFIG(debug, debug|release) {          ← 同样只改 YYDB_LIB
+51:DESTDIR += $$PWD/lib
+```
+```
+$ ls -l taskflow/lib taskflow/ui/lib taskflow/adapter/lib
+taskflow/lib/libtaskflow.a                 6,718,428  22:29:45
+taskflow/ui/lib/libtaskflowui.a           17,838,536  15:44:48
+taskflow/adapter/lib/libtaskflowadapter.a  1,561,168  10:52:00
+```
+**结论**：三者都是**单一输出目录 `$$PWD/lib`，不按 debug/release 分叉** —— Debug 与 Release 构建会写**同一个文件名**，互相覆盖。
+
+### ② adapter 的 `-l` 逐个对 SUBDIRS 顺序
+
+```
+$ grep -o "\-l[A-Za-z_]*" taskflowadapter.pro | sort -u
+-lCommunication -lGlobal -lInstrumentControl -lRegProbe -lSignalProcessBoard -lTurnTable -ltaskflow
+```
+| `-l` | SUBDIRS 位置 | 判定 |
+|---|---|---|
+| Global | 1 | ✅ |
+| Communication | 2 | ✅ |
+| InstrumentControl | 6 | ✅ |
+| SignalProcessBoard | 7 | ✅ |
+| TurnTable | 9 | ✅ |
+| RegProbe | **无此模块** → `Lib/MinGW/Debug/libRegProbe.a`（7,082,156 B）预编译库 | ✅ 不占位 |
+| taskflow | 同批先编 | ✅ `taskflow_adapter.depends = taskflow …` |
+
+### ③ taskflow 依赖主仓哪些子目录
+
+```
+$ grep -n "YYDB_ROOT" taskflow/taskflow.pro
+77:    $$YYDB_ROOT/Include \
+78:    $$YYDB_ROOT/View/RegProbe \
+79:    $$YYDB_ROOT/SignalProcessBoard/src \
+80:    $$YYDB_ROOT/Communication/src
+LIBS: -L$$YYDB_LIB -lRegProbe -lSignalProcessBoard -lGlobal -lCommunication
+```
+`src/` 里真实的跨仓 include 只有两个：
+```
+taskflow/src/TaskRunner.cpp:5:#include "RegProbeModel.h"
+taskflow/src/TaskSpec.cpp:4:#include "RegProbeCatalog.h"
+taskflow/src/TaskGateway.cpp:11:#include "../../YYDB2406/YYDB2406/TurnTable/src/TurnControl.h"
+```
+**第三个在 `#ifdef TASKFLOW_WITH_REAL_FACADES` 里，而三个 `.pro` 都没定义该宏**（`grep` 只有注释提到）。→ **taskflow 不拖 TurnTable/InstrumentControl 依赖**。
+
+### ④ View.pro 现有 LIBS 风格（照抄样板）
+
+```qmake
+include($$PWD/../common_paths.pri)
+libDir=$$YYBD_LIB_DIR                     # common_paths.pri:15 → Lib/MinGW/Debug
+LIBS+=-L$$libDir -lDraw -lSeaMap -lGlobal -lCommunication -lCalcTool -lSignalProcessBoard \
+ -lDataProcess -lTurnTable -lPowerAmplifier -lSearch -lFileOperator -lCalibrationSource \
+ -lPowerManagement   -lReferenceSource  -lWBand -lBdFlowLib
+```
+**风格 = 单个 `-L$$libDir` + 一串 `-l`**；taskflow 的库不在 `$$libDir`，所以必须**另加两条 `-L`**（我 turn 71 就是这么写的）。
+
+## 四、T1 结论（明确回答你三问）
+
+**方案 A 可行吗？—— 可行。** 三个工程都是 `TEMPLATE=lib`，`TARGET` 名与文件名一致（`libtaskflow.a` / `libtaskflowui.a` / `libtaskflowadapter.a`），`SUBDIRS` 能直接吃。
+
+**SUBDIRS 顺序怎么排？**
+```
+… BdFlowLib  →  taskflow  →  taskflow_ui  →  taskflow_adapter  →  View
+```
+并在依赖段显式写：
+```
+taskflow.depends          = Global Communication SignalProcessBoard
+taskflow_ui.depends       = taskflow
+taskflow_adapter.depends  = taskflow Global Communication SignalProcessBoard TurnTable InstrumentControl
+View.depends              += taskflow taskflow_ui taskflow_adapter
+```
+**顺序之外必须写 depends**：这个工程靠 `*.depends` 在 `make -j8` 下单遍完成（文件头注释），只靠顺序在并行下不够。
+
+**View.pro 的 LIBS 路径具体是什么？**
+```qmake
+INCLUDEPATH += $$PWD/../../../taskflow/src \
+               $$PWD/../../../taskflow/ui \
+               $$PWD/../../../taskflow/ui/edit
+LIBS += -L$$PWD/../../../taskflow/lib    -ltaskflow \
+        -L$$PWD/../../../taskflow/ui/lib -ltaskflowui
+```
+（`$$PWD` = `…/YYDB2406/YYDB2406/View`，上跳**三级**才是 `H:/workSpace/QT/YYBD`；`taskflow/debug` 目录不存在，真实目录是各自的 `lib/`。）
+
+## 五、两个 .pro 的 `.bak` md5 与当前 diff
+
+```
+428c43575b045c8f20a5351066757d01  *2406Project.pro.bak     （原件）
+5365962942b562f4616ca741cf84b21a  *2406Project.pro         （改后）
+ad04756acf9dcb82ffa03fa6ef825539  *View/View.pro.bak       （原件）
+545f86fa2af46ee2d69bf7d245c38589  *View/View.pro           （改后）
+
+$ git diff --stat -- 2406Project.pro View/View.pro
+ 2406Project.pro | 18 +++++++++++++++++-
+ View/View.pro   |  8 ++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+```
+diff 全文已在前两轮贴过（SUBDIRS + `.file`/`depends` + View 的 INCLUDEPATH/LIBS），本轮未改，md5 可复核。
+
+## 六、未做 / 待你确认
+
+1. **T2④ `cd View && qmake CONFIG+=debug && mingw32-make -j4` 没跑** —— 这是本轮唯一缺的硬证据（`error=` 计数）。要跑我就跑，但它会往 `View/` 写 `Makefile*` 与 `.o`，**和正在改 `View/` 的并行会话抢目录**。
+2. **主仓全量编译（`2406Project.pro`）没试**（你允许跳过并标注）。
+3. **T3 没做**（`global::TaskEditor` 常量还没找到定义处）。
+
+## 七、关于「本轮不加按钮」——我同意，理由比你给的更硬
+
+1. `MainWindow.ui` 是 designer 文件，加按钮要**同时**改 `.ui` + 在 `MainWindow.cpp` 写 `on_btnXxx_clicked()`（Qt 自动连接靠命名约定），改错会**静默不连**（编译过、点了没反应）。
+2. `global::TaskEditor` 这个栈页常量要加在 `global` 命名空间里 —— 那是个**被 18 个模块 include 的头**，改它要全量重编主仓，风险远超本轮收益。
+3. 更关键：**现在还没有 `PageTemplateEditor` 这个类**。`taskflow/ui` 里只有 `StepSequenceView`/`StepPalette`/`StepPropertyPanel` 三件散件，**没有把它们组成页面的容器类**。要挂主窗口，得先写这个容器（新文件 + 进 `taskflowui.pro`），那是独立一步。
+
+## 八、风险（若继续 T2④/T3）
+
+1. **Debug/Release 共用一个 `.a` 路径**：跑完 `qmake CONFIG+=debug` 的 View 构建没问题，但谁跑一次 release 就会把 `libtaskflow.a` 覆盖成 release 版，之后 debug 链接可能报 `undefined reference`（符号修饰不同）——**这是最可能把人卡住的一条**。
+2. **`View/` 会被写入 `Makefile*`/`.o`/`.a`**，并行会话若此时 `git status`，会看到一堆未跟踪产物。
+3. **`taskflow_ui` 依赖 `TaskGateway.h` 里的 `turnImplementedActions()`**（`StepCardDelegate.cpp`/`StepSequenceView.cpp` 都 include 它），View 链接时会从 `libtaskflow.a` 拉 `TaskGateway.o`，进而需要 `-lRegProbe -lSignalProcessBoard -lGlobal -lCommunication` —— 这 4 个 View 已经在链，**顺序上 `-ltaskflowui` 排在它们之后**，GNU ld 单遍解析静态库时可能报「符号未定义」。**若 T2④ 失败，第一个要看的就是这条。**

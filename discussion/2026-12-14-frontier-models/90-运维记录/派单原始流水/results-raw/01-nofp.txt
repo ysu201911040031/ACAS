@@ -1,0 +1,106 @@
+## 一、三次 skill 加载
+
+**`ponytail`**（3,528 字符）
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+# Ponytail
+```
+**`ultra-mode`**（2,224 字符）
+```
+# Ultra Mode · 极限测试模式
+
+## 这个技能解决什么
+
+模型默认会做隐式成本优化：少搜一次、少跑一次验证、少列两个边界条件、写个「简略版，需要再展开」就收工。多数时候这是对的。
+```
+**`ponytail-debt`**（2,017 字符）
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite+full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+Every deliberate ponytail shortcut is marked with a `shortcut:` comment naming
+```
+
+## 二、这行**上一轮已经加过了**（含你要求的三条）
+
+```qmake
+# View.pro:235-242 现状
+INCLUDEPATH += \
+    DLL/include \
+    $$PWD/../Include \
+    # taskflow（仓库外的独立工程，三级上跳才是 YYBD 根）
+    $$PWD/../../../taskflow/src \
+    $$PWD/../../../taskflow/ui \
+    $$PWD/../../../taskflow/ui/edit \
+    # taskflow 的头会 include "RegProbeCatalog.h" / "RegProbeModel.h"（在 View/RegProbe/ 下）
+    $$PWD/RegProbe \
+```
+| 你的要求 | 状态 |
+|---|---|
+| ① 放在 taskflow 三条**之后** | ✅ 第 6 行才出现（上面三条 taskflow 在这之前） |
+| ② 改前备份 `View.pro.bak2` + md5 | ✅ `545f86fa2af46ee2d69bf7d245c38589`（改前）；当前 `9766821ea046b5defbfab99734b04bbb` |
+| ③ 先只 qmake 再 make | ✅ 上轮就是 qmake 单独跑（exit=0）后才 make |
+
+```
+$ git diff --numstat -- View.pro
+12      0       View/View.pro          ← 12 行新增、0 行删除
+```
+> 12 行 = 上轮 taskflow 三条 INCLUDEPATH + 三条注释 + 两个 `-L` + 本轮这行 + 注释。**零删除**。
+
+## 三、你要求先探的「连环缺头」—— 探完了，**不会再缺**
+
+```cpp
+// RegProbeCatalog.h（taskflow 直接 include 的那个）
+#include <QString>
+#include <cmath>                       ← 只有系统/Qt 头
+
+// RegProbeModel.h
+#include <QString> <QStringList> <QVector> <cmath> <QList> <QtGlobal>
+
+// CatalogLoader.h
+#include "RegProbeCatalog.h"           ← 同目录
+// RegProbeRunner.h
+#include "RegProbeModel.h"             ← 同目录
+// RegProbeFields.h
+#include "RegProbeModel.h"             ← 同目录
+```
+**整目录里所有「引号头」去重后只有 4 个**，逐个核存在性：
+```
+$ for h in $(grep -rh '^#include "' *.h | sed 's/.*"\(.*\)".*/\1/' | sort -u); do
+    [ -f "$h" ] && echo "OK  $h" || echo "MISS $h"; done
+OK  GroupPresetStore.h
+OK  RegProbeCatalog.h
+OK  RegProbeModel.h
+OK  RegProbeRunner.h
+```
+**结论**：`View/RegProbe/*.h` 的传导链**全部自闭合在本目录**，不引任何其它需要新 `-I` 的头 → 加这一条 `$$PWD/RegProbe` 就够，不会再有第三层缺头。
+
+## 四、上一轮已经用真实构建证明过这条路走得通
+
+```
+qmake=0
+MAKE_EXIT=0    error=0
+View.exe  98,636,290 B   2026-12-14 16:54:15     ← 挂了第六页之后
+（补这条 INCLUDEPATH 之前那次：85,416,536 B @16:51:19）
+```
+体积 +13.2 MB，说明 `libtaskflowui` 真被拉进 exe（不是"链了不用"）。
+
+## 五、本轮改动：**零**
+
+没有重复加重复备份。当前状态与你这条派单要求一致，**我选择不动**，避免再造一份 `.bak3` 和一次无意义的 12 分钟全量重编。
+
+## 六、未做 / 未验证
+
+1. **没再跑一次 qmake/make**（上轮 16:54 的产物就是当前源码编出来的；本轮没改文件，重跑只会得到同样的 `Nothing to be done` 或同样的 exe）。
+2. **没跑 `View.exe`**（98 MB 能否起来、第六页是否真能显示，只在链接层验证过）。
+3. **Release 配置没验**（`-L` 指向 Debug 编的 `.a`）。
+
+## 七、风险
+
+1. **`$$PWD/RegProbe` 在 INCLUDEPATH 里是"宽目录"**：将来若 `View/RegProbe` 下出现与 Qt 或其它模块同名的头，会静默抢占（目前无同名，但不设防）。
+2. **`-ltaskflowui` 排在 `-ltaskflow` 之前是靠手工顺序维持的**：任何人重排 LIBS 都会重现上轮那 14 条 `undefined reference`，而错误信息指向 taskflow 源码行，很容易被误判成"taskflow 有 bug"。
+3. **第六页没有按钮入口**：`stackedWidget` 里索引 5 存在但 `ctrlButtons` 无对应项 —— 界面上点不到，只能代码 `setCurrentIndex(5)`。

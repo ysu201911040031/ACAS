@@ -1,0 +1,27 @@
+# 工作目录完整性 · system-status-cards
+
+目录           状态       说明
+----------------------------------------------------------------------------
+00-需求        ✓        1 个实质文件
+01-契约        ✓        1 个实质文件
+02-协作        ✓        1 个实质文件
+03-记录        ✓        2 个实质文件
+04-产出        ✓        1 个实质文件
+05-验收        ✓        1 个实质文件
+
+
+结论台账：有据 0 条｜无据 0 条
+
+✗ 契约有 7 条完成判据，但**一条认领都没有**：
+    1. status.json 与两个真实 .ui 的双向映射报告：每个 QLabel 要么被 JSON 收录并有 objectName 依据，要么在报告里写明
+    2. 主要项迁移对照：SystemStatusForm.cpp:228-323 的 7 组白名单逐组映射到 JSON sections，附 groups di
+    3. 校验器能识别并报错退出：未知 version、重复 valueId、未知 bindHost、label/value 控件类型错、非法 span、JSON
+    4. 正向用例：当前 status.json（v2）在同样的校验器下退出码 0，输出写入 03-记录/evidence/
+    5. 运行时不新增引用：git diff --name-only 仅含 4 个 allowed_paths 文件；grep -rn status.json -
+    6. 对象名与回传路径不变：git diff 中 Config/ui/status.json 不含任何 setText、objectName 改名或 cfgH
+    7. 部署副本判据（记录在 03-记录/evidence/ 的部署对照文件中）：分别记录源文件 H:/workSpace/QT/YYBD/YYDB2406/Y
+
+  判据是契约方定的，不能靠「目录里有文件」代替。
+  补法：对每一条做过的，登记 claim；没做的，写进 skip 留档。
+
+  --strict：有完成判据但零认领 → 不许收工。

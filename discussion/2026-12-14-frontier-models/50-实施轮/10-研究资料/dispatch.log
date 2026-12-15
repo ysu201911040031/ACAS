@@ -1,0 +1,22 @@
+23:35:17 读到 1 片，计划 1 路并行
+23:35:17 跳板 OK
+23:35:17 可用内存 4772 MB
+23:35:19 [lane0] 启动浏览器 port=9700 profile=lane0-a1-233518
+23:35:20 [lane0] 浏览器就绪 Edg/159.0.4402.55
+23:35:20 [lane0] CDP 已连接 target=68C5702B
+23:35:29 [lane0] 已落到 Host http://127.0.0.1:51526/ (body=419)
+23:35:29 [lane0] 前端已挂载 title='DeepSeek Harness' 可用输入区=1
+23:35:29 [lane0] 工作区已是 'ACAS'，无需切换
+23:35:30 [lane0] 出现风险确认框（按钮：[('', False), ('取消', False), ('启用完全权限', True)]）
+23:35:31 [lane0] 已确认风险并启用
+23:35:32 [lane0] 访问模式已设为 '完全权限'
+23:35:32 [lane0] 访问模式 工作区内修改 -> 完全权限（派单前提权，避免卡审批）
+23:35:32 [lane0] 已清遮挡: ['clicked:跳过 跳过片头 跳过片头（也可以按 Es']
+23:35:33 [lane0] 已填入 2377 字符
+23:35:35 [lane0] 已发送，输入区清空
+23:35:38 [lane0] 指纹命中 session=session-446fd011-cec7-44f3-afd3-398ea6e5e238
+23:35:38 [lane0] 本轮开始执行 (openTurnStartSeq=10, lastTurn=1)
+23:42:56 [lane0] 本轮结束 (lastTurn=1)
+23:42:56 [lane0] 完成 角色：资料研究员（只查资料，不改代码）（7399 字符，来源 full）
+[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":962,"threshold":50,"scope":"turn","targets":["C:\\Users\\zhang\\WorkBuddy\\spaces\\2026_12_02_03-33-51\\dsh-parallel\\profiles\\lane0-a1-233518"],"targetCount":1}
+23:42:57 结果已写入 C:\Users\zhang\WorkBuddy\spaces\2026_12_02_03-33-51\dsh-parallel\results

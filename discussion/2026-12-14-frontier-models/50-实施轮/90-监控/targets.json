@@ -1,0 +1,79 @@
+{
+  "claude-opus-5-5|who are you": {
+    "sid": "097acb5c-e195-454f-9d0b-e44cb702d422",
+    "kind": "code",
+    "expect": {
+      "type": "git_dirty",
+      "repo": "H:/agent/ACAS",
+      "paths": [
+        "01-core/scripts/orchestrate.py"
+      ]
+    },
+    "dispose": "KEEP 在役（本任务主 agent，待决定是否换新会话）"
+  },
+  "gpt-6.3-astra|Talk to Others and Wait": {
+    "sid": "292fde74-c7e2-45bb-b3d3-1e14f17aa0e0",
+    "kind": "review",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "KEEP 在役（正在审核）"
+  },
+  "gemini-4-hydroge|Brief pause to talk elsewhere": {
+    "sid": "35779661-356a-4f09-8932-bf84c284bf0c",
+    "kind": "unknown",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "ARCHIVE 归档（gemini 两轮 API 400，reasoning 已提取，不再重试）"
+  },
+  "gpt-6.2-astra|lane-77003ce8 角色：资料研究员": {
+    "sid": "446fd011-cec7-44f3-afd3-398ea6e5e238",
+    "kind": "research",
+    "expect": {
+      "type": "file_exists",
+      "path": "H:/agent/ACAS/discussion/2026-12-14-frontier-models/50-实施轮/40-验证/研究员-独立复核报告.md"
+    },
+    "dispose": "KEEP 在役（刚复核完，可继续派活）"
+  },
+  "claude-opus-5-5|Assistant identity question": {
+    "sid": "506de588-fa79-4431-aa39-b53bdbc4b4f1",
+    "kind": "unknown",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "ARCHIVE 归档（模型拒答 PI_AI_ERROR，从未产出）"
+  },
+  "claude-opus-5-5|核对交接文档与代码实际状态": {
+    "sid": "69f3db3c-b65f-46aa-ad4a-59ae47cfb1d2",
+    "kind": "unknown",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "ARCHIVE 归档（历史任务已完成，只读未改文件）"
+  },
+  "claude-opus-5-5|Pausing for other discussion": {
+    "sid": "7a409d0e-3952-4cde-b705-735be102c8a1",
+    "kind": "unknown",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "ARCHIVE 归档（模型拒答 PI_AI_ERROR，从未产出）"
+  },
+  "gpt-6.2-astra|资料查找任务": {
+    "sid": "b96c3203-a960-4202-a2dd-148a7f4254d9",
+    "kind": "unknown",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "ARCHIVE 归档（从未真正使用，只有一句\"负责查资料\"）"
+  },
+  "claude-sonnet-5-|问候与开场": {
+    "sid": "c9bcafec-f41c-4f0e-bebe-4f0e64e76abf",
+    "kind": "unknown",
+    "expect": {
+      "type": "none"
+    },
+    "dispose": "ARCHIVE 归档（模型拒答 PI_AI_ERROR，从未产出）"
+  }
+}

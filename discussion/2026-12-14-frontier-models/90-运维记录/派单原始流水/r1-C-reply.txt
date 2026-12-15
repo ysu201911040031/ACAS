@@ -1,0 +1,901 @@
+assistant 段数: 12
+============================================================
+【结论】
+
+**圆桌 R1｜成员 C｜反方 / 失效模式挖掘**  
+会话：`session-292fde74-c7e2-45bb-b3d3-1e14f17aa0e0`
+
+ACAS 解决的是真问题，但它目前最大的结构性缺陷不是缺少举证，而是**把“没有发现失败”当成“已经证明成功”——而且这种错误已经进入了机器判定层。**
+
+五道议题的明确结论：
+
+| 议题 | 我的结论 |
+|---|---|
+| 1. 真问题还是仪式 | 真问题。最高价值是事前限定授权范围，第二才是事后举证。 |
+| 2. work-check 路径 | 保留 `_workdir()` 的构造语义，新增统一的既有节点路径解析逻辑。禁止静默回退。 |
+| 3. 契约镜像 | 选 C：状态源唯一，契约文档改为带版本和摘要的可验证快照，而不是实时镜像。 |
+| 4. taskflow | 不是没有举证，而是存在 ACAS 台账之外的举证渠道。核心缺陷是证据渠道没有统一登记。 |
+| 5. 最该删除的功能 | `ref-commands`。删除其手工维护的命令速查表，保留独有的故障处理知识。 |
+
+---
+
+【依据】
+
+### 议题 1：ACAS 解决的是真问题，还是仪式？
+
+**结论：解决真问题，但目前部分防错机制自身已经成为新的错误来源。**
+
+#### 1.1 三个有日期、有具体后果的真实案例
+
+| 日期 | 真实事故 | 如果没有对应机制，可能重复发生什么 |
+|---|---|---|
+| 2026-12-06 | 从 Markdown 自动抽取路径，把“不许改 `.cpp/.h/.ui`”反向解析成允许修改 | Agent 在自认为遵守授权的情况下越权修改业务代码 |
+| 2026-12-06 | 删除状态文件，19 条结论台账全部丢失，没有备份 | 已获得的证据和决策历史不可恢复 |
+| 2026-12-11 | 回收单生产方写 `done`，评分消费方只认 `accepted/ok/pass`；越界信号也存在连字符差异，两个信号恒为零 | 管理者拿着全零指标，错误判断执行质量 |
+
+原始依据：
+
+- [flow-dispatch/FEATURE.md:20–29](<01-core/features/flow-dispatch/FEATURE.md#L20-L29>)
+- [ref-gotchas/FEATURE.md:82–84](<01-core/features/ref-gotchas/FEATURE.md#L82-L84>)
+- [ref-gotchas/FEATURE.md:354–371](<01-core/features/ref-gotchas/FEATURE.md#L354-L371>)
+
+第三个案例尤其重要：**它不是 ACAS 防住的外部错误，而是 ACAS 自己制造的内部错误。**
+
+增加机制不是无成本的。每增加一种状态、一个字段、一种评价制度，就增加了一组生产方与消费方必须保持一致的语义。
+
+#### 1.2 哪些功能删掉之后不会改变核心运行结果？
+
+我优先选择以下两个功能的独立文档形态：
+
+| 功能 ID | 删除理由 |
+|---|---|
+| `ref-commands` | 命令注册和参数定义已经存在于源代码，手写速查表是第二份容易过期的声明 |
+| `research-concepts` | 核心机制已有独立功能说明，再维护一份概念汇编会产生第三套表述 |
+
+这里的“没有可观测差别”限定为：**不改变核心运行时的状态迁移、路径判定、举证结果和退出码**。文档路由、功能数量及阅读便利性当然会发生变化。
+
+依据：[research-concepts/FEATURE.md:6–20](<06-research/features/research-concepts/FEATURE.md#L6-L20>)。
+
+#### 1.3 最高边际价值在哪里？
+
+我的排序：
+
+1. **事前授权边界：** 明确哪些文件能改、哪些不能改。
+2. **隔离工作区及越界检查：** 防止错误实际作用到主工作区。
+3. **独立可复现的举证：** 防止把执行方叙述当成事实。
+4. **结构化回收单：** 降低遗漏。
+5. **owner：** 降低人工调度成本。
+6. **评分、概念汇编、研究结论：** 提供辅助决策。
+
+【推测】排序依据是错误发生后的恢复成本。一次未授权的业务修改可能需要人工恢复；一次错误汇报通常仍可通过重新核查纠正。
+
+但我还发现，当前最高价值的路径机制本身存在判据过宽的问题。
+
+[orchestrate.py:2291–2297](<01-core/scripts/orchestrate.py#L2291-L2297>)：
+
+```python
+if not any(cn == ap or cn.endswith("/" + ap) or ap in cn or cn in ap
+           for ap in allowed):
+    outside.append(c)
+```
+
+这里使用了双向字符串包含关系，而非严格的文件身份或目录边界关系。
+
+**源码静态推导：** 路径名称相似的不同文件可能被当成同一个授权对象。与此同时，[orchestrate.py:4087–4088](<01-core/scripts/orchestrate.py#L4087-L4088>) 的 `_allowed()` 使用的是另一套更严格的判断。
+
+同一种授权语义，已经出现两套实现。
+
+我认为这比新增 owner 的第八条判据更值得优先修复。
+
+---
+
+### 议题 2：work-check 用 cwd 猜路径，该修哪一头？
+
+**结论：不改 `_workdir()` 的原有构造职责，改 `cmd_work_check()` 的读取路径，并要求其他读取既有节点的命令共用同一解析规则。**
+
+#### 2.1 独立实测：两个目录得到不同诊断，但退出码完全相同
+
+**实测命令 ①：**
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py work-check taskflow
+```
+
+输出：
+
+```text
+✗ 目录不存在：H:\agent\ACAS\work\taskflow
+  先跑：orchestrate.py work-init taskflow
+```
+
+**退出码：4。**
+
+**实测命令 ②：**
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py work-check taskflow --base C:/Users/zhang/WorkBuddy/spaces/2026_12_02_03-33-51
+```
+
+输出：
+
+```text
+00-需求    ✓    1 个实质文件
+01-契约    ✓    1 个实质文件
+02-协作    空
+03-记录    ✓    2 个实质文件
+04-产出    ✓    5 个实质文件
+05-验收    ✓    9 个实质文件
+
+✗ 不完整：1 项（02-协作）
+```
+
+**退出码：4。**
+
+主持人找出了路径分歧，但漏掉了更重要的机器接口问题：
+
+> 两次调用的故障原因完全不同，自动编排方只看退出码却无法区分。
+
+前一次需要定位正确目录，后一次需要补齐协作记录。给这两种故障执行相同的自动修复，可能产生第二份错误工作目录。
+
+#### 2.2 为什么不能直接改 `_workdir()`？
+
+源码：
+
+- [orchestrate.py:765–772](<01-core/scripts/orchestrate.py#L765-L772>)：负责构造路径。
+- [orchestrate.py:991–997](<01-core/scripts/orchestrate.py#L991-L997>)：创建工作目录时调用。
+- [orchestrate.py:1059–1086](<01-core/scripts/orchestrate.py#L1059-L1086>)：初始化并登记路径。
+- [orchestrate.py:1397–1416](<01-core/scripts/orchestrate.py#L1397-L1416>)：认领待绑定的工作目录。
+
+创建新目录与寻找已存在目录，是两种完全不同的操作。
+
+创建要求确定目标；查找要求确认身份。合并两者会让路径回退逻辑影响创建行为。
+
+#### 2.3 我的具体方案
+
+【建议】拆成两种职责：
+
+```text
+_workdir(node, base)
+    只构造候选路径，不查询状态。
+
+resolve_existing_workdir(node, state, base)
+    只解析和验证既有路径，不创建任何目录。
+```
+
+解析规则：
+
+| 条件 | 行为 |
+|---|---|
+| 显式指定 base，且与登记路径一致 | 使用指定路径 |
+| 显式指定 base，与登记路径冲突 | 报路径冲突，不静默覆盖 |
+| 已登记 workdir 且身份匹配 | 使用登记路径 |
+| 已登记 workdir，但目录失效 | 报登记路径失效，禁止回退 cwd |
+| workdir 为空，有 pending 记录 | 验证 pending 路径 |
+| workdir 为空，只有 cwd 候选 | 可以展示候选目录，但不允许据此判定节点验收通过 |
+| 找到多个同名目录 | 报歧义，要求明确绑定 |
+
+对 `calib-flows-refactor`，我的答案是：**允许检查候选目录的文件完整性，但在确认绑定前不能把检查结果归属于正式节点。**
+
+更关键的是，需要区分：
+
+```text
+目录存在
+目录结构完整
+目录确实属于当前节点
+```
+
+三者不是同一个布尔值。
+
+---
+
+### 议题 3：契约镜像与状态源不一致，该修哪一头？
+
+**结论：选 C，保留可阅读的契约快照，但撤销其作为实时状态展示的职责。**
+
+#### 3.1 我独立复核了镜像漂移
+
+**实测命令 ③：**
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py contract-show system-status-cards
+```
+
+输出：
+
+```text
+# system-status-cards　状态 review　v1
+起草人 DSH lead / session-5f8cc84d　批准 **未批准**
+```
+
+退出码：0。
+
+直接读取 [CONTRACT.md:1–5](<work/system-status-cards/01-契约/CONTRACT.md#L1-L5>)：
+
+```text
+# 契约 · system-status-cards
+
+- 状态：**draft**
+- 起草人：DSH lead / session-5f8cc84d
+- 批准：**未批准**
+```
+
+主持人关于状态不一致的判断成立。
+
+但需要精确描述：**当前是 draft/review 阶段不同，不是批准权限冲突。两边在“尚未批准”这一点是一致的。**
+
+#### 3.2 为什么不选 A？
+
+删除契约文档，意味着：
+
+- 人工审阅严重依赖命令运行环境；
+- PR 无法直接展示契约内容变更；
+- 历史授权范围缺少容易阅读的时间截面。
+
+这些都是契约型系统应该保留的能力。
+
+#### 3.3 为什么不直接选 B？
+
+现有源码已经展示了双写失败的真实可能性。
+
+[orchestrate.py:2035–2046](<01-core/scripts/orchestrate.py#L2035-L2046>)：
+
+```python
+jsave(STATE, d)
+
+try:
+    r = _workdir(...)
+    cf = r / "01-契约" / "CONTRACT.md"
+    if cf.parent.is_dir():
+        cf.write_text(...)
+except OSError:
+    pass
+```
+
+这不是简单的漏刷新。
+
+**它允许状态源写入成功、镜像写入失败、程序继续报告成功。**
+
+即使把所有刷新都集中到统一入口，只要仍然是两个独立文件，就存在：
+
+```text
+状态写入成功
+    ↓
+进程退出 / 磁盘异常 / 目录失效
+    ↓
+镜像没有更新
+```
+
+统一调用点只能降低漏调用概率，不能保证跨文件更新的原子性。
+
+#### 3.4 C 方案：可验证快照
+
+【建议】契约文档明确展示：
+
+```text
+节点：system-status-cards
+契约版本：v1
+快照生成阶段：draft
+契约内容摘要：sha256:...
+当前授权状态：请查询 contract-show
+本文件不构成执行授权
+```
+
+机器负责核对：
+
+- 节点身份；
+- 契约版本；
+- 授权范围；
+- 完成判据；
+- 严格条款；
+- 内容摘要。
+
+状态推进不必机械地重写全部快照。
+
+我的权衡标准有三个：
+
+1. **任何时候只能存在一个实际授权源。**
+2. **历史契约必须可以独立阅读和复核。**
+3. **派生件过期时必须能够被发现，而不是假设不会过期。**
+
+因此我选择 C，不选择以同步及时性为正确性前提的 B。
+
+---
+
+### 议题 4：taskflow 这个节点暴露了什么？
+
+**结论：主持人的二选一问题不成立。它既存在流程登记缺失，也存在流程之外的真实协作和人工举证。**
+
+这是我认为本轮最值得主持人重新检查的地方。
+
+#### 4.1 我确认了 ACAS 正式台账为空
+
+**实测命令 ④：**
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py claims taskflow && PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py receipts taskflow
+```
+
+输出：
+
+```text
+（taskflow 还没有登记任何结论）
+（taskflow 还没收到回收单）
+```
+
+退出码：0。
+
+#### 4.2 但我发现了主持人没有纳入判断的证据渠道
+
+实际工作目录中存在：
+
+```text
+_dispatch/
+    body.md
+    r1-tasks.txt
+    reply-r1.txt
+    watch-r1.log
+    state-r1.json
+    r2-tasks.txt
+    reply-r2.txt
+    ...
+    reply-r5.txt
+    ...
+```
+
+不是根据文件名推测。我直接读了其中的审核记录。
+
+[taskflow/r1-审核.md:1–11](<C:/Users/zhang/WorkBuddy/spaces/2026_12_02_03-33-51/work/taskflow/05-验收/r1-审核.md#L1-L11>)：
+
+```text
+审核方：WorkBuddy ｜ 时间：2026-12-10 16:25
+派单原文：_dispatch/r1-tasks.txt（7,638 字符）
+回复全文：_dispatch/reply-r1.txt（5,206 B，16:20:41）
+
+判定：合格（只读复核轮）
+```
+
+再读 [r1-审核.md:13–24](<C:/Users/zhang/WorkBuddy/spaces/2026_12_02_03-33-51/work/taskflow/05-验收/r1-审核.md#L13-L24>)：
+
+```text
+与我自己的 grep 结果逐条一致
+```
+
+以及：
+
+```text
+基线 taskflow_tests.exe 现在 PASS 80 / FAIL 0
+DSH 给的输出；我自己尚未独立复跑
+```
+
+审核人还明确纠正了自己原来错误声称复跑过的表述。
+
+再读 [reply-r1.txt:1–5](<C:/Users/zhang/WorkBuddy/spaces/2026_12_02_03-33-51/work/taskflow/_dispatch/reply-r1.txt#L1-L5>)，能够看到执行方的实际回复及证据章节。
+
+由此可以独立确认：
+
+| 项目 | 实际状态 |
+|---|---|
+| ACAS claims | 0 |
+| ACAS receipts | 0 |
+| 标准 `02-协作` 有效内容 | 0 |
+| 实际派单记录 | 存在 |
+| 实际执行回复 | 存在 |
+| 人工审核记录 | 存在 |
+| 对部分事实的人工独立核对 | 有记录 |
+| 所有业务测试均独立复跑 | 未证实 |
+
+这说明：
+
+> **ACAS 测出来的是自身的登记覆盖率，不是项目的真实举证覆盖率。**
+
+两个指标被主持人混在了一起。
+
+#### 4.3 比 taskflow 更严重的反例：system-status-cards
+
+我另外实测了一个主持人没有做的组合检查。
+
+**实测命令 ⑤：**
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py work-check system-status-cards --strict
+```
+
+原始输出片段：
+
+```text
+00-需求    ✓    1 个实质文件
+01-契约    ✓    1 个实质文件
+02-协作    ✓    1 个实质文件
+03-记录    ✓    2 个实质文件
+04-产出    ✓    1 个实质文件
+05-验收    ✓    1 个实质文件
+
+结论台账：有据 0 条｜无据 0 条
+✓ 六项齐全，可以收工。
+```
+
+**退出码：0。**
+
+紧接着运行：
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B 01-core/scripts/orchestrate.py owner system-status-cards
+```
+
+输出：
+
+```text
+还没轮到 agent（setup）
+契约状态    review    **触发** → setup
+已有回收单  0 份
+```
+
+退出码：0。
+
+而 [04-产出/SKIP.md:1–5](<work/system-status-cards/04-产出/SKIP.md#L1-L5>) 明确写着：
+
+> P0 的实际交付物要等契约 active 之后才存在。
+
+[02-协作/SKIP.md:1–5](<work/system-status-cards/02-协作/SKIP.md#L1-L5>) 也写明没有派单、没有子代理。
+
+**结果：尚未批准、尚未实施、没有业务交付物、零台账、零回收单的节点，通过了严格收工检查。**
+
+这并不意味着草案轮次不允许结束，而是该命令没有区分“草案轮次结束”和“业务任务完成”。
+
+根因一：[orchestrate.py:1148–1170](<01-core/scripts/orchestrate.py#L1148-L1170>)。
+
+```python
+files = [f for f in sub.iterdir()
+         if f.is_file() and f.name != "README.md"]
+```
+
+没有在实质文件判断阶段排除 `SKIP.md`。
+
+只要跳过说明超过 40 个字符且没有模板标记，就会先被当成实质文件，根本走不到后面的跳过分支。
+
+根因二：[orchestrate.py:1181–1197](<01-core/scripts/orchestrate.py#L1181-L1197>)。
+
+```python
+facts = [c for c in claims
+         if c.get("kind") == "fact" and c.get("matched")]
+
+no_ev = [c for c in claims
+         if c.get("kind") != "fact"]
+```
+
+严格模式检查的是 `no_ev` 是否非空。
+
+因此：
+
+- 完全没有登记结论，不触发。
+- 登记了普通陈述，可能触发。
+- `kind=fact` 但 `matched=False`，两个统计集合都不包含它。
+
+最后一种情况甚至可以从 [orchestrate.py:327–345](<01-core/scripts/orchestrate.py#L327-L345>)、[497–514](<01-core/scripts/orchestrate.py#L497-L514>) 和 [4601–4609](<01-core/scripts/orchestrate.py#L4601-L4609>) 的控制流推导出来：提供验证命令但没有提供匹配条件时，`matched` 可以保持为假，并进入事实登记分支。
+
+这一项是**源码推导，未运行写入命令验证**。
+
+所以我不同意优先修复 owner。眼下更严重的缺陷是：
+
+**系统能把未识别的真实协作判成不完整，也能把明确跳过的业务交付判成已完成。**
+
+前者是假阴性，后者是假阳性。后者风险更高。
+
+#### 4.4 正确的建模方式
+
+【建议】保留 taskflow 节点，不删除，也不简单添加一个 `external: true` 豁免标记。
+
+将三个维度分开：
+
+| 维度 | 回答的问题 |
+|---|---|
+| owner | 下一步归谁负责 |
+| progress | 是否观察到与本轮相关的实际活动 |
+| evidence | 交付结论有无可复核的证据覆盖 |
+
+taskflow 应当表达为：
+
+```text
+owner: agent
+progress: observed
+evidence_source: external
+evidence_coverage: partial / unverified
+formal_claims: 0
+formal_receipts: 0
+```
+
+上述是建议的状态表达，不是当前已有字段。
+
+外部证据必须至少绑定：
+
+- 节点及契约版本；
+- 本轮任务身份；
+- 实际证据路径；
+- 证据内容摘要；
+- 对应的完成判据；
+- 审核方及审核结果。
+
+外部工作区不是免举证，而是允许从其他渠道提供证据。
+
+---
+
+### 议题 5：ACAS 最该被删掉的功能是哪个？
+
+**结论：`ref-commands`，准确说是取消其作为独立手写命令注册表的存在。**
+
+#### 5.1 它原来解决什么问题
+
+我读取了：
+
+- [ref-commands/FEATURE.md:1–25](<01-core/features/ref-commands/FEATURE.md#L1-L25>)
+- [ref-commands/meta.json:1–13](<01-core/features/ref-commands/meta.json#L1-L13>)
+
+原始定位是：
+
+> orchestrate.py 的 40 个命令速查 + 9 个退出码全表。
+
+目的是让使用者知道什么时候用什么命令，并减少误判。
+
+这个需求成立，但手工维护一份注册表不能可靠地满足它。
+
+#### 5.2 它已经出现三种独立漂移
+
+| 项目 | 手工文档 | 源码或实测 |
+|---|---|---|
+| 命令总数 | 40 | 43 |
+| `contract-import` | `contract-import <文件>` | 必须提供节点及 `--from` |
+| 退出码全表 | 列到 9 | 当前 `claim` 存在返回 10 的分支 |
+
+证据：
+
+- [命令速查第20行](<01-core/features/ref-commands/FEATURE.md#L20>)
+- [实际参数定义:4529–4535](<01-core/scripts/orchestrate.py#L4529-L4535>)
+- [退出码全表:201–218](<01-core/features/ref-commands/FEATURE.md#L201-L218>)
+- [实际返回10的分支:336–341](<01-core/scripts/orchestrate.py#L336-L341>)
+
+并且我从源码的 `sub.add_parser()` 注册位置独立统计到了 43 个命令。
+
+#### 5.3 删除之后如何保留价值
+
+【建议】
+
+- 命令名称、参数、必填项：由实际命令注册定义生成。
+- 退出码：由统一的错误定义及机器可读说明生成。
+- 使用场景：放回对应功能文档。
+- 特殊故障及容易误判的案例：保留在 `ref-gotchas`。
+- 删除独立手写命令清单的维护责任。
+
+不要删除其中唯一存在的经验知识。**删的是重复维护机制，不是知识。**
+
+---
+
+【反例】
+
+| 议题 | 我的判断在什么情况下会错 |
+|---|---|
+| 1 | 如果任务完全只读、无持久化副作用，严格授权和隔离工作区的边际价值会下降，此时独立举证可能排第一。 |
+| 2 | 旧工作目录被完整复制，连节点标识和契约摘要都相同，但新副本被误当成原工作区；即使验证目录身份仍可能误判。 |
+| 3 | 如果参与方经常离线工作，只能拿到单份契约文档而无法查询状态源，可验证快照仍不能告诉他此刻授权是否已被撤销。 |
+| 4 | 外部审核记录是真实的，但属于上一轮契约，或只验证了部分判据；如果登记时仅检查文件存在和摘要，就会放过本轮实际绕过流程的行为。 |
+| 5 | 如果新使用者无法直接运行 CLI，缺少离线说明会显著增加首次使用成本。解决方式是发布自动生成的静态参考，而不是继续维护手写副本。 |
+
+还有一个专门针对议题 2 的源码反例。
+
+[orchestrate.py:765–767](<01-core/scripts/orchestrate.py#L765-L767>)：
+
+```python
+return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", name).strip(" .")
+```
+
+不同节点名可能经 `_fsafe()` 转换后得到相同目录名。
+
+因此，只验证目录名称等于规范化后的节点名称，不足以证明节点身份。
+
+---
+
+【我不同意主持人的哪一条】
+
+### 第 1 条：不同意“七条全是坏消息”
+
+[derive_owner():3911–3944](<01-core/scripts/orchestrate.py#L3911-L3944>) 检查了：
+
+- 是否出现资源或失败限制；
+- 是否进入 active；
+- 是否提交回收单；
+- 是否存在待采纳提案。
+
+回收单提交和提案发起是流程交接事件，不是坏消息。
+
+但我同意主持人的后一半判断：没有活动与正常推进可以得到相同的 owner。
+
+**错误发生在把所有权函数解释为活跃度函数。**
+
+`owner=agent` 可以准确地表示下一步归 Agent，却完全不能证明 Agent 正在执行。
+
+因此应该修改展示语义，并独立输出证据状态，不应该继续往 owner 塞入不同性质的判据。
+
+### 第 2 条：同意路径分歧，不同意“claim 已经修对了”
+
+主持人引用了第 492 行注释，但真正决定证据目录的是 [403–408 行](<01-core/scripts/orchestrate.py#L403-L408>)：
+
+```python
+_wd = n.get("workdir")
+if _wd and Path(_wd).is_dir():
+    ev_root = Path(_wd)
+else:
+    ev_root = _workdir(a.node, Path.cwd())
+```
+
+登记目录不存在时，claim 同样会回退到 cwd。
+
+更重要的是，第 327 行执行验证命令时使用的是 `a.cwd`，而不是证据存储目录。
+
+因此，有三个不同的路径概念：
+
+1. 被验证的业务仓库；
+2. 证据保存的工作目录；
+3. 当前命令进程的 cwd。
+
+主持人在此处只区分了其中两个。
+
+### 第 3 条：不同意“claim 是唯一真正验证人说的话的地方”
+
+至少还有：
+
+- [workspace-check:2272–2312](<01-core/scripts/orchestrate.py#L2272-L2312>)：真实读取 Git 改动并检查越界。
+- [review-paths:4073–4126](<01-core/scripts/orchestrate.py#L4073-L4126>)：真实读取变更范围并比较白名单。
+
+它们同样在独立查询外部事实，而不是单纯检查提交者填写的字段。
+
+此外，claim 证明的严格含义是：
+
+> 某条命令在某个执行环境中运行，并满足指定匹配条件。
+
+这不等于：
+
+> 结论所涉及的对象、范围、版本和因果关系全部正确。
+
+**验命令，不等于验命题。**
+
+### 第 4 条：同意撤回长度奖励论，但不同意由负相关直接解释评分机制
+
+我独立重算了原始相关性，并额外做了一次去除行数评分项的计算。
+
+只读运行：
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B check_quality.py --json
+```
+
+结果：
+
+| 统计项 | 独立复核 |
+|---|---:|
+| 样本数 | 32 |
+| 平均分 | 91.9375 |
+| 满分数 | 20 |
+| 最低分 | 71 |
+| 原始行数与分数 Pearson 相关系数 | -0.415534 |
+| 去掉行数判据后，行数与剩余命中数的相关系数 | -0.149011 |
+
+去除行数项的计算口径：
+
+```text
+剩余命中数 = len(hits) - 1[lines < 500]
+```
+
+公式依据：[check_quality.py:57–90](<check_quality.py#L57-L90>)。
+
+原始负相关中包含了评分规则对长文档的直接惩罚。
+
+因此，不仅不能由原来的正相关证明长度受到奖励，也不能用现在的负相关证明长文档内容质量更差。
+
+另一个问题是 **20/32 = 62.5% 的样本已经满分**。这个指标有明显的区分能力上限，不适合继续用平均分上涨证明系统变得更好。
+
+---
+
+【我核出的主持人错误】
+
+以下只列复核后可以明确指出的错误、遗漏及口径问题，不把个人架构偏好混进来。
+
+### 错误 1｜确定的数字错误：最低分不是 5 个，是 6 个
+
+主持人 [章程:299–305](<discussion/2026-12-14-frontier-models/00-章程与首轮议题.md#L299-L305>)：
+
+> 最低分 71 的 5 个：185 / 272 / 590 / 592 / 595 行。
+
+我运行：
+
+```bash
+PYTHONIOENCODING=utf-8 /c/Users/zhang/.workbuddy/binaries/python/versions/3.14.3/python.exe -B check_quality.py
+```
+
+原始输出中得分为 71 的部分：
+
+```text
+01-core      flow-autonomy          43   71
+01-core      ref-changelog         185   71
+01-core      ref-gotchas           595   71
+05-metrics   metric-diagnose       592   71
+05-metrics   metric-score          590   71
+06-research  research-os-lessons   272   71
+```
+
+退出码：0。
+
+主持人漏掉了 **`flow-autonomy`，43 行，71 分**。
+
+我另行读取了 [flow-autonomy/FEATURE.md](<01-core/features/flow-autonomy/FEATURE.md>)，确认其物理行数为 43。
+
+还可以直接通过平均分进行算术交叉复核：
+
+```text
+20 × 100 + 6 × 86 + 6 × 71 = 2942
+2942 ÷ 32 = 91.9375
+```
+
+主持人给出的平均分正确，最低分样本数量错误。
+
+这是真正独立于主持人自曝的**第三个确定性错误**。
+
+### 错误 2｜确定的源码核查错误：不只有三处生成契约文档
+
+主持人 [章程:163–166](<discussion/2026-12-14-frontier-models/00-章程与首轮议题.md#L163-L166>) 说全仓只有三处写契约文档。
+
+遗漏了：
+
+[orchestrate.py:1022–1037](<01-core/scripts/orchestrate.py#L1022-L1037>)：
+
+```python
+tpl = [
+    ("01-契约", "CONTRACT.md", _tpl_contract(node, n)),
+    ...
+]
+
+for sub, fn, txt in tpl:
+    f = root / sub / fn
+    if not f.exists():
+        f.write_text(txt, encoding="utf-8", newline="\n")
+```
+
+这是通过模板表和循环完成的间接写入。
+
+真实情况至少有四条生成路径：
+
+| 生成位置 | 行号 |
+|---|---:|
+| ensure_workdir | 1027、1036 |
+| contract-draft | 1461 起 |
+| contract-import | 1927 |
+| contract-extend | 2040–2042 |
+
+**三处显式刷新不等于三处全部写入。**
+
+我同意 review 和 active 没有刷新，但不同意主持人对全部写入点的统计。
+
+### 错误 3｜确定的近因误判：claim 并非完全不依赖 cwd
+
+主持人 [章程:223–224](<discussion/2026-12-14-frontier-models/00-章程与首轮议题.md#L223-L224>)：
+
+> 一处修对了，另一处没修。
+
+第 492 行是设计意图，403–408 行才是实际行为。
+
+当登记路径失效时，claim 仍回退当前工作目录。
+
+因此，**正确诊断不是“两个实现里有一个正确”，而是“两个实现采取了不同且都不足以保证身份正确的回退策略”。**
+
+### 错误 4｜确定的调用范围错误：jsave 不是被 43 个子命令共同直接调用
+
+主持人 [章程:244–246](<discussion/2026-12-14-frontier-models/00-章程与首轮议题.md#L244-L246>)：
+
+> jsave 被 43 个子命令共用。
+
+我对实际源码执行行首直接调用检索：
+
+```regex
+^\s+jsave\(
+```
+
+命中 **29 处直接调用**，其中还包括对 TRUST 的保存，并非全部用于 STATE。
+
+直接调用行号：
+
+```text
+320 459 512 1080 1086 1455 1550 1710 1923 2035
+2107 2162 2236 2312 2373 2409 2562 2610 2755
+2847 2961 2968 3015 3031 3092 3607 3707 3840 4192
+```
+
+43 是子命令注册数量，不是保存函数的直接调用数量，更不是受契约镜像更新影响的命令数量。
+
+例如 `contract-show` 就是纯读取，见 [4043–4069 行](<01-core/scripts/orchestrate.py#L4043-L4069>)。
+
+### 错误 5｜事实推论越界：没有正式结论登记，不等于没有举证
+
+主持人 [章程:131–136](<discussion/2026-12-14-frontier-models/00-章程与首轮议题.md#L131-L136>) 将零台账进一步解释为核心举证机制完全没有发挥作用。
+
+我的独立复核发现 [r1-审核.md:13–24](<C:/Users/zhang/WorkBuddy/spaces/2026_12_02_03-33-51/work/taskflow/05-验收/r1-审核.md#L13-L24>) 已存在逐项举证、人工核对及未独立复跑声明。
+
+精确结论应该是：
+
+> taskflow 在 ACAS 机器登记渠道中没有 claim 和 receipt，但存在另一套可追溯的派单、回复和人工审核记录。
+
+不能直接把前者推广成整体证据活动为零。
+
+### 错误 6｜概念错误：已有回收单不是坏消息
+
+主持人把已有回收单和存在提案也归入坏消息。
+
+但 [orchestrate.py:3928–3942](<01-core/scripts/orchestrate.py#L3928-L3942>) 明确解释：
+
+```text
+交过回收单 = 活交上来了，等人验收
+```
+
+这是责任转移事件，不是失败事件。
+
+问题在于 owner 返回结果的解释过度，而不是所有条件都是异常检测。
+
+### 错误 7｜证据分类错误：判据从未触发，不构成数字过期的证据
+
+主持人 [章程:185–192](<discussion/2026-12-14-frontier-models/00-章程与首轮议题.md#L185-L192>) 将“轮均 >25 一次都没触发”列为四处派生数字过期之一。
+
+但 [metric-real-data/FEATURE.md:62–75](<05-metrics/features/metric-real-data/FEATURE.md#L62-L75>) 描述的是历史样本和当时阈值之间的关系。
+
+以下两句话可以同时成立：
+
+- 观察数据来自真实测量。
+- 某个人为设置的阈值在该样本中一次都没有触发。
+
+第二句话可以证明阈值缺乏样本支持，却不能证明原始测量数据过期。
+
+而且 [orchestrate.py:4305–4328](<01-core/scripts/orchestrate.py#L4305-L4328>) 中已经明确记录了放弃原拆分判据的理由。
+
+**此处应该归入“经验阈值的有效性与迁移性”，而不是“派生数字未同步”。**
+
+### 错误 8｜时点差异：当前工作区并非零未提交
+
+实测命令：
+
+```bash
+git --no-optional-locks rev-parse --short HEAD && git --no-optional-locks status --short --branch
+```
+
+输出：
+
+```text
+0a99133
+## main
+?? discussion/
+```
+
+退出码：0。
+
+HEAD 与主持人一致，但当前存在未跟踪的讨论目录。
+
+这可能是主持人在取得零未提交基线后才创建讨论文件造成的，**不能据此断言主持人当时测错了**。不过后续圆桌应当明确区分“基线采样时刻”和“讨论文件落盘后的仓库状态”。
+
+---
+
+**本轮我认为最重要的新发现，不是上述数字错误，而是一个已经实际复现的验收漏洞：**
+
+```text
+system-status-cards
+    契约尚未批准
+    实际业务产出尚不存在
+    claims = 0
+    receipts = 0
+    work-check --strict = 0
+    输出：可以收工
+```
+
+与之相反，taskflow 有真实派单、真实回复、真实人工审核，却被判定协作目录为空。
+
+这两个节点组成了一组非常好的天然对照样本。
+
+**建议 R2 优先讨论：ACAS 到底是在验证交付事实，还是在验证文件是否摆放到了指定位置？**
+
+如果这个问题没有解决，即使把全部镜像同步、全部文档评分提升到 100、全部 owner 判断完善，也仍然可能得到一套非常整洁、非常完整、但无法可靠判断任务是否完成的系统。
+
+本轮仅执行只读核查，未修改仓库文件、状态、契约及记忆，未建立节点，未派子代理，未运行预算写入命令。

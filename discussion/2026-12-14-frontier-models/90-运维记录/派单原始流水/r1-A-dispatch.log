@@ -1,0 +1,10 @@
+21:53:18 目标会话：session-097acb5c-e195-454f-9d0b-e44cb702d422（投递到既有会话，不新开）
+21:53:18 读到 1 片，计划 1 路并行
+21:53:18 跳板 OK
+21:53:18 可用内存 6238 MB
+21:53:20 [lane0] 启动浏览器 port=9500 profile=lane0-a1-215319
+21:53:21 [lane0] 浏览器就绪 Edg/159.0.4402.55
+21:53:21 [lane0] CDP 已连接 target=993C3CB8
+21:54:07 [lane0] 第 1 次尝试失败 —— CdpError: 导航未落到 Host，最后状态: {"href": "http://127.0.0.1:51526/", "ready": "complete", "bodyLen": 340, "title": "DeepSeek Harness"}
+[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":738,"threshold":50,"scope":"turn","targets":["C:\\Users\\zhang\\WorkBuddy\\spaces\\2026_12_02_03-33-51\\dsh-parallel\\profiles\\lane0-a1-215319"],"targetCount":1}
+21:54:12 结果已写入 C:\Users\zhang\WorkBuddy\spaces\2026_12_02_03-33-51\dsh-parallel\results

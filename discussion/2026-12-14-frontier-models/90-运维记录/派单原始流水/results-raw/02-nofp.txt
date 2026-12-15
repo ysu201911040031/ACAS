@@ -1,0 +1,137 @@
+## 一、三次 skill 加载
+
+**`ponytail`**（3,528 字符）
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+# Ponytail
+```
+**`ultra-mode`**（2,224 字符）
+```
+# Ultra Mode · 极限测试模式
+
+## 这个技能解决什么
+
+模型默认会做隐式成本优化：少搜一次、少跑一次验证、少列两个边界条件、写个「简略版，需要再展开」就收工。多数时候这是对的。
+```
+**`ponytail-debt`**（2,017 字符）
+```
+> **DSH 适配**（上游 DietrichGebert/ponytail，MIT，commit ebd8654，2026-12-08 导入）
+> 六个技能在 DSH 里分别叫 `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help`，用 skill 工具按名加载，等价上游的 `/ponytail-*` 命令。
+> 档位：`python %USERPROFILE%/.dsh/skills/ponytail/scripts/ponytail-mode.py show` 查看；`... set lite|full|ultra|off` 切换；`... rules` 打印当前档位生效规则。与上游共用 `%APPDATA%/ponytail/config.json`。
+> 上游的 Claude Code band、状态栏、hooks 每轮注入在 DSH 没有等价物：常驻规则见 `~/.agents/AGENTS.md`，其余按需由本技能加载。
+Every deliberate ponytail shortcut has been marked with a `shortcut:` comment naming
+```
+
+## 二、连环缺头：**不会再缺**（A 级）
+
+```
+$ ls View/RegProbe/*.h | wc -l  → 13
+CatalogLoader.h GroupPresetStore.h RegProbeCatalog.h RegProbeCustomUiForm.h
+RegProbeExecService.h RegProbeFields.h RegProbeFilter.h RegProbeForm.h
+RegProbeGenForm.h RegProbeModel.h RegProbeRunner.h RegProbeStore.h RegProbeUiOverride.h
+```
+被 taskflow 实际 include 的 5 个，它们的引号头去重后只有 4 个，**全部落在同目录**：
+```
+OK  GroupPresetStore.h   OK  RegProbeCatalog.h   OK  RegProbeModel.h   OK  RegProbeRunner.h
+```
+其余全是 `<QString>/<QVector>/<QWidget>/<cmath>/<QtGlobal>` 这类系统头。
+→ **一条 `$$PWD/RegProbe` 就够，不需要再多加**，也不需要动「taskflow 侧 PIMPL 隔离」这个更大的方案。
+
+## 三、`insertWidget` 与 `ctrlButtons` **不会错位**（这是你担心的点）
+
+```cpp
+enum ViewIndex { 0 CharacterSimulateCtrl, 1 SystemStatus, 2 CharacterSimulateManager,
+                 3 CalibrationCtrl, 4 RegProbe, 5 TaskEditor };   // 无显式赋值，顺序即值
+```
+```
+insertWidget 调用（6 条，按 0..5 顺序）：
+  :327 global::CharacterSimulateCtrl(0)   :328 SystemStatus(1)
+  :329 CharacterSimulateManager(2)        :330 CalibrationCtrl(3)
+  :334 RegProbe(4)                        :339 TaskEditor(5)   ← 本轮新增
+addButton（5 条，0..4）: btn_chSimulateCtrl/btn_Status/btn_chSimulatemana/btn_FileManage/btn_regProbe
+```
+**关键前提已核**：`.ui` 里那个 `QStackedWidget` 的**直接子页为空**
+```
+$ python -c "ET.parse('View/MainWindow.ui') … 直接子页= []
+```
+所以 `insertWidget(n, …)` 的 n 就是页面索引，与 enum 值一一对应；`TaskEditor=5` 追加在末尾，**不移动任何既有页**。
+**唯一后果（预期内）**：`ctrlButtons` 里没有第 6 项 → 界面上暂时**切不到**第六页，但**不会点错页**。
+
+## 四、`View.pro` 的 diff：**不是 1 行**（必须如实说）
+
+```
+$ git diff --numstat -- View/View.pro
+12      0       View/View.pro
+```
+这 12 行包含**更早轮次已批准的**内容：taskflow 三条 INCLUDEPATH + 注释、两个 `-L`，以及上轮这行 `$$PWD/RegProbe`。**本轮对这 12 行一个字符都没动**。
+备份：
+```
+545f86fa2af46ee2d69bf7d245c38589  View.pro.bak2   ← 上轮改 RegProbe 之前
+```
+> 你这条派单要求"View.pro 只加 1 行" —— 现实是它已经含前面几轮的改动。若你要的是"相对某个基线的 1 行"，那个基线是 `View.pro.bak2`：**相对 .bak2，本轮 0 改动**。
+
+## 五、T3：删 exe 强制重链
+
+```
+qmake=0（libDir 三条 message 正常）
+MAKE_EXIT=0    error=0    undefined=0
+View.exe  98,636,290 B   2026-12-14 16:57:27     ← 晚于本轮开始时间
+```
+`taskflow/editor` 重编：
+```
+editor_make=0   error=0   bin/taskflow_editor.exe 14,927,450 B @16:57:45
+运行：shot ok=1 size=1100x700   exit=0
+```
+
+## 六、MainWindow 的 diff（上一轮已挂，本轮未动）
+
+```diff
+--- View/MainWindow.h
++namespace taskflow { class PageTemplateEditor; }   // 任务模板编辑器页（U-7）
++    taskflow::PageTemplateEditor *mTaskEditorPage = nullptr;   // 第六页
+--- View/MainWindow.cpp
++#include "PageTemplateEditor.h"
++    mTaskEditorPage = new taskflow::PageTemplateEditor(this);
++    ui->stackedWidget->insertWidget(global::TaskEditor, mTaskEditorPage);
+```
+
+## 七、两个 repo 的 `git status --porcelain -uall`
+
+**内层（`YYDB2406/YYDB2406`）**
+```
+ M 2406Project.pro
+ M Global/src/Comm/Enum.h
+ M View/MainWindow.cpp
+ M View/MainWindow.h
+ M View/View.pro
+ M tools/dma_probe/README.md        ← 并行会话
+?? 2406Project.pro.bak  ?? View/View.pro.bak  ?? View/View.pro.bak2
+?? View/object_script.View.Debug  ?? View/object_script.View.Release
+```
+**外层（taskflow 部分）**
+```
+ M taskflow/editor/main.cpp
+ M taskflow/ui/taskflowui.pro
+?? taskflow/ui/edit/PageTemplateEditor.cpp
+?? taskflow/ui/edit/PageTemplateEditor.h
+```
+
+## 八、偏离
+
+**本轮零源码改动**：`$$PWD/RegProbe` 与 MainWindow 两处都在上一轮完成并已编过；我只做了探测 + 强制重链取证。没有新建 `.bak3`，没有重复加行。
+
+## 九、未做 / 未验证
+
+1. **没有跑 `View.exe`**（98 MB 能否启动、第六页显示是否正常，仍未验）。
+2. **没有 `.ui` 按钮** → 第六页无法从界面进入（只能 `setCurrentIndex(5)`）。
+3. **Release 未验**（`-L` 指向 Debug 的 `.a`）。
+4. **`stale .bak` 三个未跟踪**：`2406Project.pro.bak` / `View.pro.bak` / `View.pro.bak2`。
+
+## 十、风险
+
+1. **`View.exe` 体积 85 → 98 MB**：主仓每次 `make` 都要多链 13 MB 的编辑器界面；若将来把 `PageTemplateEditor` 做成可延迟加载（DLL 或懒创建），启动会更快。现在是构造期 `new`，主窗口一起就建。
+2. **`TaskEditor` 枚举有值、页面有实例、按钮组没有条目**：三者不一致，任何人按"按钮组顺序"推断页索引都会踩坑。
+3. **静态库顺序靠人工维持**：`-ltaskflowui` 必须在 `-ltaskflow` 前，重排即 14 条 `undefined reference`，而报错行指向 taskflow 源码，极易误判。
