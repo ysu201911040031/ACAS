@@ -1,13 +1,13 @@
 ---
 name: acas-metrics
-description: 度量与自优化 —— 这套规则到底有没有变好，人还需要管多少。 本包是 ACAS 的**总管**：共 2 个功能，按需路由。不装它其余包照常跑。
+description: 度量与自优化 —— 这套规则到底有没有变好，人还需要管多少。 本包是 ACAS 的**总管**：共 4 个功能，按需路由。不装它其余包照常跑。
 license: MIT
 compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 ---
 
 # 度量与自优化 · 总管（supervisor）
 
-> **ACAS 第 5 包 · `acas-metrics`** ｜ 本包管辖 **2 个功能**
+> **ACAS 第 5 包 · `acas-metrics`** ｜ 本包管辖 **4 个功能**
 >
 > **这个包可插拔：不装它，其余包照常跑。** 本文件末尾有降级路径。
 
@@ -31,6 +31,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 | 这套规则有没有变好 | `metric-score` | score 五信号 + 停条件 + 三条防自欺约束 |
 | 真实任务到底花了多少 | `metric-real-data` | 轮均步数/耗时/token/失败率，全部有出处 |
 | **想知道某次会话实际发生了什么** | **`metric-diagnose`** | **会话日志 → 事实表（每轮次数/文件/时长）；只出事实不做判断** |
+| **这轮 agent 自己学到了什么** | **`metric-self-improve`** | **四段式复盘：做对了什么 / 做错了什么 / 下次改哪一条 / 还没验的** |
 
 ---
 
@@ -49,7 +50,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 | `FEATURE.md` | 人/需要细节时 | 本体内容 |
 
 > **为什么要分两个**：Supervisor 模式的实测结论是
-> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 30 个功能全文都读进来，
+> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 34 个功能全文都读进来，
 > 上下文立刻爆。所以总管只读 `meta.json` 的摘要，需要细节才下钻。
 > 这叫「Worker 只回结论 + 引用 + 指针」。
 
@@ -97,7 +98,11 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `metric-score`　score 五信号评分　（590 行）
+- `metric-score`　score 五信号评分　（637 行）
   > A Formalization of Recursive Self-Optimizing Generative Systems 给的是：
-- `metric-real-data`　真实任务实测数据　（317 行）
+- `metric-real-data`　真实任务实测数据　（430 行）
   > 「20 步」不是硬阈值。
+- `metric-diagnose`　会话日志事实表　（639 行）
+  > 把会话日志变成可核对的事实表：每轮 assistant/tool 次数、涉及文件、起止时间、时长。只出事实不做判断。
+- `metric-self-improve`　Agent 自我完善总结（复盘闭环）　（164 行）
+  > 每次任务收工用固定四段式写「做对了什么 / 做错了什么 / 下次改哪一条 / 还没验的」。

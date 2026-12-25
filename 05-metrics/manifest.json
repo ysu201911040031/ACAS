@@ -7,20 +7,26 @@
     {
       "id": "metric-score",
       "name": "score 五信号评分",
-      "lines": 590,
+      "lines": 637,
       "summary": "A Formalization of Recursive Self-Optimizing Generative Systems 给的是："
     },
     {
       "id": "metric-real-data",
       "name": "真实任务实测数据",
-      "lines": 317,
+      "lines": 430,
       "summary": "「20 步」不是硬阈值。"
     },
     {
       "id": "metric-diagnose",
       "name": "会话日志事实表",
-      "lines": 592,
+      "lines": 639,
       "summary": "把会话日志变成可核对的事实表：每轮 assistant/tool 次数、涉及文件、起止时间、时长。只出事实不做判断。"
+    },
+    {
+      "id": "metric-self-improve",
+      "name": "Agent 自我完善总结（复盘闭环）",
+      "lines": 164,
+      "summary": "每次任务收工用固定四段式写「做对了什么 / 做错了什么 / 下次改哪一条 / 还没验的」；目前只有模板没有自动闸门。"
     }
   ]
 }
