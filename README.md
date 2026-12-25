@@ -165,6 +165,7 @@ python check_quality.py --json       # 机器可读
 | v1 | 单体：98 行 SKILL + 30 篇 references（3979 行）| `_archive/origin-agent-delegation-contract/` |
 | v2 | 6 包扁平：每包 SKILL + references/ | `_archive/v2-plugins-6/` |
 | **v3** | **6 总管 × 34 功能**（当前）| 根目录 |
+| **v3.0.0** | **稳定版（2026-12-25）**：六项检查全绿，四条准入门槛 9/9 可重跑 | tag `v3.0.0`；说明见 `RELEASE-v3.0.0.md` |
 
 **v1 完整保留**：所有原始 references 逐字都在 `_archive/origin-agent-delegation-contract/`。
 
