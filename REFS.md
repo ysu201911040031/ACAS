@@ -85,7 +85,7 @@ git checkout main
 
 | 项 | 去哪 |
 |---|---|
-| ACAS 仓库本体（6 包 / 32 功能）| ✅ git |
+| ACAS 仓库本体（6 包 / 34 功能）| ✅ git |
 | 本清单 | ✅ git |
 | `state.json` / `trust.json` | ❌ **被 .gitignore 排除**（运行数据）→ 靠 `orchestrate.py backup` |
 | `work/`（任务产物）| ❌ **被 .gitignore 排除**（85 MB 含 PNG）→ 需手动拷 |

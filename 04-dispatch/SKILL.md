@@ -48,7 +48,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 | `FEATURE.md` | 人/需要细节时 | 本体内容 |
 
 > **为什么要分两个**：Supervisor 模式的实测结论是
-> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 30 个功能全文都读进来，
+> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 34 个功能全文都读进来，
 > 上下文立刻爆。所以总管只读 `meta.json` 的摘要，需要细节才下钻。
 > 这叫「Worker 只回结论 + 引用 + 指针」。
 
@@ -100,7 +100,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `dispatch-tool-usage`　派单里的工具用法　（45 行）
+- `dispatch-tool-usage`　派单里的工具用法　（161 行）
   > 为什么必须自动生成（2026-12-07 诊断数据）：
-- `dispatch-role-identity`　角色身份块　（297 行）
+- `dispatch-role-identity`　角色身份块　（393 行）
   > 1. 两个真实会话的对照是决定性的：SESSION-C 跑了 4 个子代理全部 completed；

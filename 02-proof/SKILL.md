@@ -51,7 +51,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 | `FEATURE.md` | 人/需要细节时 | 本体内容 |
 
 > **为什么要分两个**：Supervisor 模式的实测结论是
-> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 30 个功能全文都读进来，
+> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 34 个功能全文都读进来，
 > 上下文立刻爆。所以总管只读 `meta.json` 的摘要，需要细节才下钻。
 > 这叫「Worker 只回结论 + 引用 + 指针」。
 
@@ -100,13 +100,13 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `proof-three-checks`　举证三查　（73 行）
+- `proof-three-checks`　举证三查　（154 行）
   > 1. 它说做了的，有没有证据？
-- `proof-receipt`　结构化回收单　（58 行）
+- `proof-receipt`　结构化回收单　（165 行）
   > 六字段（对齐主流 handoff 规范）：
-- `proof-owner`　下一手归谁（三值）　（61 行）
+- `proof-owner`　下一手归谁（三值）　（165 行）
   > 这不是状态，是从事实算出来的（纯函数，所以永远不会和实际不一致）。
-- `proof-checkpoint`　检查点与回滚　（46 行）
+- `proof-checkpoint`　检查点与回滚　（169 行）
   > 什么时候拍：契约批准后（基线）/ 每完成一件 / merge 前。
-- `proof-failure`　失败处理　（23 行）
+- `proof-failure`　失败处理　（142 行）
   > （无摘要）

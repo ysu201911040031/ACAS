@@ -208,7 +208,7 @@ def check_commands(targets: list[Path]) -> tuple[int, int, list[str]]:
                 bad += 1
                 rel = p.relative_to(ROOT) if p.is_relative_to(ROOT) else p
                 detail.append(f"  {rel}:{i + 1}")
-                detail.append(f"    ✗ orchestrate.py {word}  ← 43 个子命令里没有")
+                detail.append(f"    ✗ orchestrate.py {word}  ← {len(subs)} 个子命令里没有")
                 detail.append(f"      {line.strip()[:88]}")
 
     if skipped:

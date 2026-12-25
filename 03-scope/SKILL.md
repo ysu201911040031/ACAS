@@ -53,7 +53,7 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 | `FEATURE.md` | 人/需要细节时 | 本体内容 |
 
 > **为什么要分两个**：Supervisor 模式的实测结论是
-> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 30 个功能全文都读进来，
+> **「Supervisor 的上下文是真正的瓶颈」** —— 总管如果把 34 个功能全文都读进来，
 > 上下文立刻爆。所以总管只读 `meta.json` 的摘要，需要细节才下钻。
 > 这叫「Worker 只回结论 + 引用 + 指针」。
 
@@ -103,17 +103,17 @@ compatibility: 需要 python3.10+。纯标准库，无第三方依赖。
 
 ## 功能清单（机器可读在 `manifest.json`）
 
-- `limit-depth`　层数熔断　（29 行）
+- `limit-depth`　层数熔断　（134 行）
   > 它解决什么：执行方交回"还要再派一个 agent 去做 X"是最容易跑飞的。
-- `limit-budget`　预算上限　（73 行）
+- `limit-budget`　预算上限　（205 行）
   > 为什么改成自动（2026-12-07 诊断）：
-- `limit-two-strikes`　两振出局　（20 行）
+- `limit-two-strikes`　两振出局　（134 行）
   > 来自 ZeroLabs 的 2-Strike Triage Rule：
-- `auth-worktree`　隔离工作区　（39 行）
+- `auth-worktree`　隔离工作区　（131 行）
   > 为什么必须隔离（2026-12-06 实测教训）：
-- `auth-external-text`　外部文字落文件　（28 行）
+- `auth-external-text`　外部文字落文件　（111 行）
   > 它解决什么：Qt 场景的外部输入恰恰最危险 —— 编译器报错、qmake 日志、
-- `auth-trust-score`　信任分（惩罚/加分/等级/衰减）　（316 行）
+- `auth-trust-score`　信任分（惩罚/加分/等级/衰减）　（351 行）
   > 1. 初始 80 分（不是 100 —— 默认不完全信任），范围 0~120。
-- `flow-skip-record`　跳过留档　（33 行）
+- `flow-skip-record`　跳过留档　（142 行）
   > 三种原因（必须选一个）：
