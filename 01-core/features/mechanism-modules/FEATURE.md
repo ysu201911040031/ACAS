@@ -35,7 +35,7 @@
 
 | 模块 | 函数 | 行数 | 入度 | 出度 | 管什么 |
 |---|---:|---:|---:|---:|---|
-| **store** | 6 | 346 | **73** | **0** | `jload` / `jsave` / `_jsave_locked` / `_merge3` / `_ver_of` / `_state_lock` |
+| **store** | 6 | 346 | **73**（函数调用）/ 77（含 `_state_lock()` 类实例化 4 次） | **0** | `jload` / `jsave` / `_jsave_locked` / `_merge3` / `_ver_of` / `_state_lock` |
 | execution | 12 | 316 | 6 | 24 | attempt 四子命令 + `_resolve_attempt` + `derive_owner` / `cmd_owner` |
 | evidence | 8 | 693 | 0 | 46 | `claim` / `receipt` / `claims` / `receipts` / `run_cmd_and_capture` |
 | contract | 9 | 872 | 0 | 92 | `contract-*` 六命令 + `propose` / `adopt` |
